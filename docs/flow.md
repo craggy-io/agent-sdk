@@ -85,10 +85,14 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
   transition for whether an item runs at all; `gates` are
   `{at: before-start|before-done, when, else, retries, expires}`, and a
   gate whose `when` names `decision` waits for a person (`StepDef.Asks`).
-  The host checks the transitions; `flow` checks their shape.
+  On a step that repeats over a list, a gate `before-start` is asked of
+  each work item: a person lets each one start, or sets it aside, and the
+  rest go on. The host checks the transitions; `flow` checks their shape.
 - A flow can also work over what a lab holds, as a campaign runs it:
   `station` runs a step at a station (a reusable gated step, `<station>`
-  of the flow's bundle or `<bundle>/<station>`, given `with`); `follows`
+  of the flow's bundle or `<bundle>/<station>`, given `with` and, over it,
+  what its `inputs` name for the work item, a field that names nothing
+  left out); `follows`
   names the step whose work in the lab a step runs on, once it is done
   (what a station step is brought; `after` only waits); `accepts`
   are the types the lab must hold for a step to be ready; `forEach`
