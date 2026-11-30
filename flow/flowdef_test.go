@@ -165,3 +165,34 @@ func TestEditsKeepAFlowsWiringWhole(t *testing.T) {
 		t.Fatalf("outputs: %v", d.Outputs)
 	}
 }
+
+// A flow that works over what the lab holds, as a campaign runs one: a
+// station step, an agent's guidance, a step repeating over the rows of a
+// table a station made. It reads, checks and writes back the same.
+func TestAFlowOverTheLabReadsAndChecks(t *testing.T) {
+	b, err := flow.ReadDir("testdata/android-assessment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := b.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := flow.Validate(b, flow.Env{Values: true}); len(probs) > 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+	so, df := d.Step("shared-objects"), d.Step("dangerous-functions")
+	if so.Kind() != flow.RunStation || df.Each == nil || df.Each.Rows != "artifact.table" || df.Each.Key != "path" || df.Kind() != flow.RunAgent {
+		t.Fatalf("steps: %+v %+v", so, df)
+	}
+	if needs := df.Needs(); len(needs) != 1 || needs[0] != "shared-objects" {
+		t.Fatalf("needs: %v", needs)
+	}
+	again, err := flow.ReadDefinition([]byte(d.Render()))
+	if err != nil || again.Render() != d.Render() {
+		t.Fatalf("not stable: %v\n%s", err, d.Render())
+	}
+	if len(d.Takes) != 1 || d.Version != 7 || len(d.Step("research").Guidance) != 3 {
+		t.Fatalf("flow: %+v", d)
+	}
+}

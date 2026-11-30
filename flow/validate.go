@@ -267,6 +267,8 @@ var (
 	capRefRE  = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+(@[1-9][0-9]*)?$`)
 	flowRefRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]*(@[A-Za-z0-9:._-]+)?$`)
 	wfNameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	stationRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]{0,62}$`)
+	typeRE    = regexp.MustCompile(`^[a-z][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_-]+)*(@[1-9][0-9]*)?$`)
 	elses     = []string{"wait", "skip", "fail", "ask"}
 )
 
@@ -284,13 +286,29 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 		if s.Agent != "" || s.Goal != "" {
 			set++
 		}
+		if s.Station != "" {
+			set++
+		}
 		switch {
 		case set == 0:
-			v.add(f, s.ID, "says what runs it: a script, a capability, an agent's goal, a workflow or a flow")
+			v.add(f, s.ID, "says what runs it: a script, a capability, an agent's goal, a workflow, a flow or a station")
 			continue
 		case set > 1:
-			v.add(f, s.ID, "is run by one of script, capability, agent (with its goal), workflow or flow")
+			v.add(f, s.ID, "is run by one of script, capability, agent (with its goal), workflow, flow or station")
 			continue
+		}
+		if (len(s.Guidance) > 0 || len(s.Output) > 0) && s.Kind() != RunAgent {
+			v.add(f, s.ID, "guidance and output are an agent step's")
+		}
+		for _, t := range append(append([]string{}, s.Accepts...), s.Emits...) {
+			if !typeRE.MatchString(t) {
+				v.add(f, s.ID, "%q is not a type", t)
+			}
+		}
+		for _, r := range s.Requires {
+			if !capRefRE.MatchString(r) {
+				v.add(f, s.ID, "requires %q, which is not a capability", r)
+			}
 		}
 		kind := s.Kind()
 		if v.env.Runs != nil && !contains(v.env.Runs, kind) {
@@ -315,12 +333,31 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 			} else if v.env.Flow != nil && !v.env.Flow(s.Flow) {
 				v.add(f, s.ID, "calls the flow %s, which isn't installed", s.Flow)
 			}
+		case RunStation:
+			if !stationRE.MatchString(s.Station) {
+				v.add(f, s.ID, "%q is not a station: <station> or <bundle>/<station>", s.Station)
+			}
 		case RunAgent:
 			if strings.TrimSpace(s.Goal) == "" {
 				v.add(f, s.ID, "an agent step says its goal")
 			}
 			if s.Agent != "" && v.env.Agent != nil && !v.env.Agent(s.Agent) {
 				v.add(f, s.ID, "names the agent %s, which isn't installed", s.Agent)
+			}
+		}
+		if s.Each != nil {
+			e := s.Each
+			switch {
+			case s.ForEach != "":
+				v.add(f, s.ID, "forEach is a list or what the lab holds, not both")
+			case e.From == "" || !ids[e.From] || e.From == s.ID:
+				v.add(f, s.ID, "a forEach over the lab says the step before it whose work it repeats over (from)")
+			case (e.Type == "") == (e.Rows == ""):
+				v.add(f, s.ID, "a forEach over the lab is the artifacts of a type, or the rows of the tables of a type: one of type or rows")
+			case e.Type != "" && (len(e.Where) > 0 || e.Key != ""):
+				v.add(f, s.ID, "where and key are for rows")
+			case !typeRE.MatchString(e.Type + e.Rows):
+				v.add(f, s.ID, "%q is not a type", e.Type+e.Rows)
 			}
 		}
 		if s.ForEach != "" {
@@ -341,9 +378,11 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 			if s.Key != "" {
 				v.add(f, s.ID, "key names what an item of a repeating step is called: give its forEach")
 			}
-			for _, name := range orderOf(s.InputOrder, s.Inputs) {
-				if src, err := ReadSource(s.Inputs[name]); err == nil && src.Item {
-					v.add(f, s.ID, "takes %s from the item, and runs on none: give its forEach", name)
+			if s.Each == nil {
+				for _, name := range orderOf(s.InputOrder, s.Inputs) {
+					if src, err := ReadSource(s.Inputs[name]); err == nil && src.Item {
+						v.add(f, s.ID, "takes %s from the item, and runs on none: give its forEach", name)
+					}
 				}
 			}
 		}
@@ -377,6 +416,11 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 	}
 	if err := checkLimits(d.Limits, "usd", "minutes", "calls"); err != nil {
 		v.add(f, "", "%v", err)
+	}
+	for _, t := range d.Takes {
+		if !typeRE.MatchString(t) {
+			v.add(f, "", "takes %q, which is not a type", t)
+		}
 	}
 	for _, name := range orderOf(d.OutputOrder, d.Outputs) {
 		if !nameRE.MatchString(name) {

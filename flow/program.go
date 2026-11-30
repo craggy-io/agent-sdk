@@ -68,7 +68,7 @@ func scriptAlias(i int) string { return "_step_" + strconv.Itoa(i) }
 // with no when and no gates: the flows Program can make one program of.
 func (d *Definition) ScriptsOnly() bool {
 	for _, s := range d.Steps {
-		if s.Kind() != RunScript || s.ForEach != "" || s.When != nil || len(s.Gates) > 0 || len(s.With) > 0 {
+		if s.Kind() != RunScript || s.ForEach != "" || s.Each != nil || s.When != nil || len(s.Gates) > 0 || len(s.With) > 0 || len(s.Accepts) > 0 {
 			return false
 		}
 	}

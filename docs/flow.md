@@ -58,8 +58,8 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
 
 ## The definition
 
-- `flow.yaml` takes `title`, `description`, `inputs`, `outputs`,
-  `requires`, `limits` and `steps`, and nothing else: a misspelt field is
+- `flow.yaml` takes `title`, `description`, `version`, `takes`, `inputs`,
+  `outputs`, `requires`, `limits` and `steps`, and nothing else: a misspelt field is
   an error, never dropped.
   `ReadDefinition` reads it; `Definition.Render` writes it canonically,
   inputs and step inputs in the order they were declared.
@@ -86,6 +86,17 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
   `{at: before-start|before-done, when, else, retries, expires}`, and a
   gate whose `when` names `decision` waits for a person (`StepDef.Asks`).
   The host checks the transitions; `flow` checks their shape.
+- A flow can also work over what a lab holds, as a campaign runs it:
+  `station` runs a step at a station (a reusable gated step, `<station>`
+  of the flow's bundle or `<bundle>/<station>`, given `with`); `accepts`
+  are the types the lab must hold for a step to be ready; `forEach`
+  written as a mapping `{from: <step>, type: <type>}` or `{from: <step>,
+  rows: <table type>, where, key}` repeats over the artifacts, or the
+  rows of the tables, that step made, a work item each, `item` being the
+  artifact or row; `requires` are capabilities a step needs installed;
+  `show` is what its figure counts; an agent step takes `guidance` and the
+  `output` schema its answer ends with. A flow's `takes` are the types of
+  what a run starts on, and `version` its author's revision count.
 - `limits` are `{usd, minutes, calls}` for a whole run and `{usd,
   minutes}` for one item's; `emits` names the types a step leaves in the
   lab; `outputs` are what a run answers with, which a flow that calls it

@@ -43,11 +43,11 @@ type Op struct {
 // defFields are what an edit op sets on a step of the definition; any
 // other field is an argument of the flow step its script runs.
 var defFields = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
-	"forEach", "key", "when", "else", "gates", "limits", "emits"}
+	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output"}
 
 // runFields are the fields that say what runs a step: setting one clears
 // the others.
-var runFields = []string{"script", "capability", "agent", "workflow", "flow"}
+var runFields = []string{"script", "capability", "agent", "workflow", "flow", "station"}
 
 // Apply returns the bundle with the ops applied, and a one-line summary of
 // what changed. The bundle passed in is unchanged. A legacy pipeline.star
@@ -395,7 +395,7 @@ func clearRun(b Bundle, d *Definition, s *StepDef) {
 			delete(b, s.Script)
 		}
 	}
-	s.Script, s.Capability, s.Agent, s.Goal, s.Workflow, s.Flow = "", "", "", "", "", ""
+	s.Script, s.Capability, s.Agent, s.Goal, s.Workflow, s.Flow, s.Station = "", "", "", "", "", "", ""
 }
 
 func setString(s *StepDef, name, v string) {
@@ -410,8 +410,8 @@ func setString(s *StepDef, name, v string) {
 		s.Workflow = v
 	case "flow":
 		s.Flow = v
-	case "forEach":
-		s.ForEach = v
+	case "station":
+		s.Station = v
 	case "key":
 		s.Key = v
 	case "else":
@@ -462,7 +462,7 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			if err := checkStepDef(*s); err != nil {
 				return nil, err
 			}
-		case "capability", "agent", "goal", "workflow", "flow", "forEach", "key", "else":
+		case "capability", "agent", "goal", "workflow", "flow", "station", "key", "else":
 			var v string
 			if err := json.Unmarshal(raw, &v); err != nil && string(raw) != "null" {
 				return nil, fmt.Errorf("%s is a string", name)
@@ -471,6 +471,40 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 				clearRun(b, d, s)
 			}
 			setString(s, name, v)
+		case "forEach":
+			var each Each
+			if err := json.Unmarshal(raw, &each); err == nil && string(raw) != "null" && raw[0] == '{' {
+				s.ForEach, s.Each = "", &each
+				continue
+			}
+			var v string
+			if err := json.Unmarshal(raw, &v); err != nil && string(raw) != "null" {
+				return nil, fmt.Errorf("forEach is a source, or {from, type|rows, where, key}")
+			}
+			s.ForEach, s.Each = v, nil
+		case "accepts", "requires", "guidance":
+			var list []string
+			if err := json.Unmarshal(raw, &list); err != nil && string(raw) != "null" {
+				return nil, fmt.Errorf("%s is a list of strings", name)
+			}
+			switch name {
+			case "accepts":
+				s.Accepts = list
+			case "requires":
+				s.Requires = list
+			default:
+				s.Guidance = list
+			}
+		case "show", "output":
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil && string(raw) != "null" {
+				return nil, fmt.Errorf("%s is a mapping", name)
+			}
+			if name == "show" {
+				s.Show = m
+			} else {
+				s.Output = m
+			}
 		case "with", "when", "limits":
 			var v any
 			if err := json.Unmarshal(raw, &v); err != nil {

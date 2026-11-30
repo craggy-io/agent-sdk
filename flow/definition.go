@@ -49,7 +49,23 @@ type Definition struct {
 	// Limits are what one run of the whole flow may use: usd, minutes,
 	// calls.
 	Limits map[string]any `json:"limits,omitempty"`
-	Steps  []StepDef      `json:"steps"`
+	// Takes are the types of what a run starts on in the lab, when it
+	// starts on something: what a campaign's targets must be.
+	Takes []string `json:"takes,omitempty"`
+	// Version is the author's count of the flow's revisions.
+	Version int       `json:"version,omitempty"`
+	Steps   []StepDef `json:"steps"`
+}
+
+// Each is a step that repeats over what the lab holds: the artifacts of
+// a type a step before it made (Type), or the rows of the tables of a
+// type it made (Rows), kept by Where and named by Key. From is that step.
+type Each struct {
+	From  string         `json:"from"`
+	Type  string         `json:"type,omitempty"`
+	Rows  string         `json:"rows,omitempty"`
+	Where map[string]any `json:"where,omitempty"`
+	Key   string         `json:"key,omitempty"`
 }
 
 // Gate is a check a step's work waits at: before it starts, or before it
@@ -77,6 +93,7 @@ const (
 	RunAgent      = "agent"
 	RunWorkflow   = "workflow"
 	RunFlow       = "flow"
+	RunStation    = "station"
 )
 
 // StepDef is one step of a definition: what it is called, what does its
@@ -125,8 +142,25 @@ type StepDef struct {
 	// Limits are what one item's run may use: usd, minutes.
 	Limits map[string]any `json:"limits,omitempty"`
 	// Emits are the types of what the step leaves in the lab, when it
-	// leaves any.
+	// leaves any: its work is done when the lab holds each.
 	Emits []string `json:"emits,omitempty"`
+	// Station runs the step at a station, a reusable gated step:
+	// <station> of the flow's own bundle, or <bundle>/<station>; with are
+	// what it is given.
+	Station string `json:"station,omitempty"`
+	// Each makes the step a work item per artifact or row of the lab a
+	// step before it made (forEach written as a mapping).
+	Each *Each `json:"each,omitempty"`
+	// Accepts are the types of what the lab must hold for the step to be
+	// ready; Requires the capabilities it needs installed.
+	Accepts  []string `json:"accepts,omitempty"`
+	Requires []string `json:"requires,omitempty"`
+	// Show is what a step's figure counts: {count: items|rows} or {sum: rows}.
+	Show map[string]any `json:"show,omitempty"`
+	// Guidance and Output are an agent step's: what it is told beside its
+	// goal, and the JSON Schema its answer ends with.
+	Guidance []string       `json:"guidance,omitempty"`
+	Output   map[string]any `json:"output,omitempty"`
 }
 
 // Kind is what runs the step: RunScript, RunCapability, RunAgent,
@@ -141,6 +175,8 @@ func (s StepDef) Kind() string {
 		return RunWorkflow
 	case s.Flow != "":
 		return RunFlow
+	case s.Station != "":
+		return RunStation
 	case s.Agent != "" || s.Goal != "":
 		return RunAgent
 	}
@@ -159,6 +195,8 @@ func (s StepDef) Runs() string {
 		return s.Workflow
 	case RunFlow:
 		return s.Flow
+	case RunStation:
+		return s.Station
 	case RunAgent:
 		if s.Agent != "" {
 			return s.Agent
@@ -251,9 +289,10 @@ var (
 	nameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-var definitionKeys = []string{"title", "description", "inputs", "outputs", "requires", "limits", "steps"}
+var definitionKeys = []string{"title", "description", "version", "takes", "inputs", "outputs", "requires", "limits", "steps"}
 var stepKeys = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
-	"forEach", "key", "when", "else", "gates", "limits", "emits"}
+	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output"}
+var eachKeys = []string{"from", "type", "rows", "where", "key"}
 var gateKeys = []string{"at", "when", "else", "retries", "expires"}
 var inputKeys = []string{"type", "label", "default", "dataset", "key", "where", "recipe", "params", "limit"}
 
@@ -280,6 +319,10 @@ func ReadDefinition(src []byte) (*Definition, error) {
 			return v.Decode(&d.Description)
 		case "requires":
 			return v.Decode(&d.Requires)
+		case "takes":
+			return v.Decode(&d.Takes)
+		case "version":
+			return v.Decode(&d.Version)
 		case "limits":
 			return decodeAny(v, &d.Limits)
 		case "outputs":
@@ -349,7 +392,41 @@ func readStepDef(n *yaml.Node) (StepDef, error) {
 		case "flow":
 			return v.Decode(&s.Flow)
 		case "forEach":
+			if v.Kind == yaml.MappingNode {
+				e := &Each{}
+				if err := eachPair(v, eachKeys, "a forEach over the lab", func(k string, ev *yaml.Node) error {
+					switch k {
+					case "from":
+						return ev.Decode(&e.From)
+					case "type":
+						return ev.Decode(&e.Type)
+					case "rows":
+						return ev.Decode(&e.Rows)
+					case "key":
+						return ev.Decode(&e.Key)
+					case "where":
+						return decodeAny(ev, &e.Where)
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+				s.Each = e
+				return nil
+			}
 			return v.Decode(&s.ForEach)
+		case "station":
+			return v.Decode(&s.Station)
+		case "accepts":
+			return v.Decode(&s.Accepts)
+		case "requires":
+			return v.Decode(&s.Requires)
+		case "guidance":
+			return v.Decode(&s.Guidance)
+		case "show":
+			return decodeAny(v, &s.Show)
+		case "output":
+			return decodeAny(v, &s.Output)
 		case "key":
 			return v.Decode(&s.Key)
 		case "else":
@@ -572,6 +649,12 @@ func (d *Definition) Render() string {
 	if len(d.Limits) > 0 {
 		put(doc, "limits", flowNode(d.Limits))
 	}
+	if d.Version > 0 {
+		put(doc, "version", flowNode(d.Version))
+	}
+	if len(d.Takes) > 0 {
+		put(doc, "takes", flowList(d.Takes))
+	}
 	steps := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, s := range d.Steps {
 		sn := mapping()
@@ -580,7 +663,7 @@ func (d *Definition) Render() string {
 			put(sn, "title", scalar(s.Title))
 		}
 		for _, kv := range [][2]string{{"script", s.Script}, {"capability", s.Capability}, {"agent", s.Agent},
-			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"forEach", s.ForEach}, {"key", s.Key}} {
+			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"station", s.Station}, {"forEach", s.ForEach}, {"key", s.Key}} {
 			if kv[1] != "" {
 				put(sn, kv[0], scalar(kv[1]))
 			}
@@ -627,8 +710,44 @@ func (d *Definition) Render() string {
 		if len(s.Limits) > 0 {
 			put(sn, "limits", flowNode(s.Limits))
 		}
+		if s.Each != nil {
+			e := mapping()
+			e.Style = yaml.FlowStyle
+			put(e, "from", scalar(s.Each.From))
+			for _, kv := range [][2]string{{"type", s.Each.Type}, {"rows", s.Each.Rows}} {
+				if kv[1] != "" {
+					put(e, kv[0], scalar(kv[1]))
+				}
+			}
+			if len(s.Each.Where) > 0 {
+				put(e, "where", flowNode(s.Each.Where))
+			}
+			if s.Each.Key != "" {
+				put(e, "key", scalar(s.Each.Key))
+			}
+			put(sn, "forEach", e)
+		}
+		if len(s.Accepts) > 0 {
+			put(sn, "accepts", flowList(s.Accepts))
+		}
 		if len(s.Emits) > 0 {
 			put(sn, "emits", flowList(s.Emits))
+		}
+		if len(s.Requires) > 0 {
+			put(sn, "requires", flowList(s.Requires))
+		}
+		if len(s.Show) > 0 {
+			put(sn, "show", flowNode(s.Show))
+		}
+		if len(s.Guidance) > 0 {
+			g := &yaml.Node{Kind: yaml.SequenceNode}
+			for _, line := range s.Guidance {
+				g.Content = append(g.Content, scalar(line))
+			}
+			put(sn, "guidance", g)
+		}
+		if len(s.Output) > 0 {
+			put(sn, "output", flowNode(s.Output))
 		}
 		steps.Content = append(steps.Content, sn)
 	}
@@ -782,6 +901,9 @@ func (s StepDef) Needs() []string {
 	var out []string
 	if src, err := ReadSource(s.ForEach); s.ForEach != "" && err == nil && src.Step != "" {
 		out = append(out, src.Step)
+	}
+	if s.Each != nil && s.Each.From != "" {
+		out = append(out, s.Each.From)
 	}
 	for _, name := range orderOf(s.InputOrder, s.Inputs) {
 		if src, err := ReadSource(s.Inputs[name]); err == nil && src.Step != "" && !contains(out, src.Step) {
