@@ -35,6 +35,15 @@ type Env struct {
 	Agent func(id string) bool
 	// Workflow reports an installed workflow a workflow step may run.
 	Workflow func(name string) bool
+	// Capability reports a capability a capability step may call; nil
+	// takes any well-formed reference.
+	Capability func(ref string) bool
+	// Flow reports a flow a flow step may call; nil takes any well-formed
+	// reference.
+	Flow func(ref string) bool
+	// Runs are the step kinds the host runs (RunScript, RunCapability,
+	// RunAgent, RunWorkflow, RunFlow); nil takes every kind.
+	Runs []string
 }
 
 // Problem is one thing wrong with a pipeline. Validation is free and runs on
@@ -182,9 +191,11 @@ func (v *validator) definition() {
 			case err != nil:
 				v.add(DefinitionFile, s.ID, "%s: %v", name, err)
 				wired = false
+			case src.Item:
+				// checked with forEach (control)
 			case src.Input != "":
 				if _, ok := h.Inputs[src.Input]; !ok {
-					v.add(DefinitionFile, s.ID, "takes %s from input %s, which the pipeline doesn't declare", name, src.Input)
+					v.add(DefinitionFile, s.ID, "takes %s from input %s, which the flow doesn't declare", name, src.Input)
 				}
 			case src.Step == s.ID:
 				v.add(DefinitionFile, s.ID, "takes %s from its own output", name)
@@ -206,10 +217,10 @@ func (v *validator) definition() {
 			v.add(DefinitionFile, "", "%v", err)
 		}
 	}
+	v.control(d, ids)
 	var flowSteps []*Step
 	for _, s := range d.Steps {
-		if s.Script == "" {
-			v.add(DefinitionFile, s.ID, "needs a script")
+		if s.Kind() != RunScript {
 			continue
 		}
 		if err := checkScriptPath(s.Script); err != nil {
@@ -250,6 +261,151 @@ func (v *validator) definition() {
 		flowSteps = append(flowSteps, fs)
 	}
 	v.datasets(DefinitionFile, flowSteps)
+}
+
+var (
+	capRefRE  = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+(@[1-9][0-9]*)?$`)
+	flowRefRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]*(@[A-Za-z0-9:._-]+)?$`)
+	wfNameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	elses     = []string{"wait", "skip", "fail", "ask"}
+)
+
+// control checks what a flow says beyond a pipeline's: what runs each
+// step, what it repeats over, its when and gates, and the flow's outputs.
+func (v *validator) control(d *Definition, ids map[string]bool) {
+	f := DefinitionFile
+	for _, s := range d.Steps {
+		set := 0
+		for _, x := range []string{s.Script, s.Capability, s.Workflow, s.Flow} {
+			if x != "" {
+				set++
+			}
+		}
+		if s.Agent != "" || s.Goal != "" {
+			set++
+		}
+		switch {
+		case set == 0:
+			v.add(f, s.ID, "says what runs it: a script, a capability, an agent's goal, a workflow or a flow")
+			continue
+		case set > 1:
+			v.add(f, s.ID, "is run by one of script, capability, agent (with its goal), workflow or flow")
+			continue
+		}
+		kind := s.Kind()
+		if v.env.Runs != nil && !contains(v.env.Runs, kind) {
+			v.add(f, s.ID, "is a %s step, which %s doesn't run", kind, v.host)
+		}
+		switch kind {
+		case RunCapability:
+			if !capRefRE.MatchString(s.Capability) {
+				v.add(f, s.ID, "%q is not a capability: <namespace>.<name>[@<version>]", s.Capability)
+			} else if v.env.Capability != nil && !v.env.Capability(s.Capability) {
+				v.add(f, s.ID, "calls %s, which %s doesn't offer", s.Capability, v.host)
+			}
+		case RunWorkflow:
+			if !wfNameRE.MatchString(s.Workflow) {
+				v.add(f, s.ID, "%q is not a workflow's name", s.Workflow)
+			} else if v.env.Workflow != nil && !v.env.Workflow(s.Workflow) {
+				v.add(f, s.ID, "runs the workflow %s, which isn't installed", s.Workflow)
+			}
+		case RunFlow:
+			if !flowRefRE.MatchString(s.Flow) {
+				v.add(f, s.ID, "%q is not a flow: <bundle>/<id>, pinned with @<digest>", s.Flow)
+			} else if v.env.Flow != nil && !v.env.Flow(s.Flow) {
+				v.add(f, s.ID, "calls the flow %s, which isn't installed", s.Flow)
+			}
+		case RunAgent:
+			if strings.TrimSpace(s.Goal) == "" {
+				v.add(f, s.ID, "an agent step says its goal")
+			}
+			if s.Agent != "" && v.env.Agent != nil && !v.env.Agent(s.Agent) {
+				v.add(f, s.ID, "names the agent %s, which isn't installed", s.Agent)
+			}
+		}
+		if s.ForEach != "" {
+			src, err := ReadSource(s.ForEach)
+			switch {
+			case err != nil:
+				v.add(f, s.ID, "forEach: %v", err)
+			case src.Item:
+				v.add(f, s.ID, "forEach names a list: input.<name>, <step> or <step>.<field>")
+			case src.Input != "":
+				if _, ok := d.Inputs[src.Input]; !ok {
+					v.add(f, s.ID, "repeats over input %s, which the flow doesn't declare", src.Input)
+				}
+			case src.Step == s.ID || !ids[src.Step]:
+				v.add(f, s.ID, "repeats over %s, which isn't another step", src.Step)
+			}
+		} else {
+			if s.Key != "" {
+				v.add(f, s.ID, "key names what an item of a repeating step is called: give its forEach")
+			}
+			for _, name := range orderOf(s.InputOrder, s.Inputs) {
+				if src, err := ReadSource(s.Inputs[name]); err == nil && src.Item {
+					v.add(f, s.ID, "takes %s from the item, and runs on none: give its forEach", name)
+				}
+			}
+		}
+		if s.Else != "" && !contains(elses, s.Else) {
+			v.add(f, s.ID, "else is wait, skip, fail or ask, not %q", s.Else)
+		}
+		if s.Else != "" && s.When == nil {
+			v.add(f, s.ID, "else says what happens when its when doesn't hold: give its when")
+		}
+		for i, g := range s.Gates {
+			at := fmt.Sprintf("gate %d", i+1)
+			if g.At != BeforeStart && g.At != BeforeDone {
+				v.add(f, s.ID, "%s: at is before-start or before-done, not %q", at, g.At)
+			}
+			if g.When == nil {
+				v.add(f, s.ID, "%s says when it holds", at)
+			}
+			if g.Else != "" && !contains(elses, g.Else) {
+				v.add(f, s.ID, "%s: else is wait, skip, fail or ask, not %q", at, g.Else)
+			}
+			if g.Retries < 0 || g.Retries > 10 {
+				v.add(f, s.ID, "%s: retries is 0 to 10", at)
+			}
+			if g.Expires < 0 {
+				v.add(f, s.ID, "%s: expires is minutes above 0", at)
+			}
+		}
+		if err := checkLimits(s.Limits, "usd", "minutes"); err != nil {
+			v.add(f, s.ID, "%v", err)
+		}
+	}
+	if err := checkLimits(d.Limits, "usd", "minutes", "calls"); err != nil {
+		v.add(f, "", "%v", err)
+	}
+	for _, name := range orderOf(d.OutputOrder, d.Outputs) {
+		if !nameRE.MatchString(name) {
+			v.add(f, "", "%q can't name an output: a letter or _ then letters, digits or _", name)
+		}
+		src, err := ReadSource(d.Outputs[name])
+		switch {
+		case err != nil:
+			v.add(f, "", "output %s: %v", name, err)
+		case src.Step == "" || !ids[src.Step]:
+			v.add(f, "", "output %s comes from a step: <step> or <step>.<field>", name)
+		}
+	}
+}
+
+func checkLimits(l map[string]any, holds ...string) error {
+	for k, x := range l {
+		if !contains(holds, k) {
+			return fmt.Errorf("limits are %s, not %s", strings.Join(holds, ", "), k)
+		}
+		n, ok := x.(float64)
+		if i, isInt := x.(int64); isInt {
+			n, ok = float64(i), true
+		}
+		if !ok || n <= 0 {
+			return fmt.Errorf("a limit's %s is a number above 0", k)
+		}
+	}
+	return nil
 }
 
 // steps checks flow steps in file over the variables vars: a legacy

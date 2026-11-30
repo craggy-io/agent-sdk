@@ -1,5 +1,5 @@
-// Package flow is what a pipeline is: a bundle of files whose
-// pipeline.yaml declares a header (title, inputs, requires) and the steps,
+// Package flow is what a flow (core.flow@1) is: a bundle of files whose
+// flow.yaml declares a header (title, inputs, requires) and the steps,
 // their order and how each step's output feeds later ones, with a
 // Starlark script per step that does that step's work. Lib runs the steps
 // as declared. A legacy pipeline.star (one program) is still run as it was

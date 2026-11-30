@@ -195,7 +195,7 @@ func TestEditsChangeTheDefinitionOrOneScript(t *testing.T) {
 	// A step written into the source starts with a script from the template.
 	grown := good + "  - id: publish\n    script: steps/publish.star\n    inputs: {summary: summarize}\n"
 	src, summary, err = flow.Apply(b, []flow.Op{{Op: "file", Path: flow.DefinitionFile, Text: &grown}})
-	if err != nil || !strings.Contains(src["steps/publish.star"], `summary = ctx["inputs"]["summary"]`) || summary != "Rewrote pipeline.yaml, wrote steps/publish.star" {
+	if err != nil || !strings.Contains(src["steps/publish.star"], `summary = ctx["inputs"]["summary"]`) || summary != "Rewrote flow.yaml, wrote steps/publish.star" {
 		t.Fatalf("source with a new step: %q, %v", summary, err)
 	}
 }
@@ -253,7 +253,7 @@ func TestALegacyPipelineIsTranslated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary != "Gave each step a script of its own, changed the title of The posts" || edited["steps/titles.star"] != out["steps/titles.star"] {
+	if summary != "Pipeline.star became flow.yaml with 2 steps, changed the title of The posts" || edited["steps/titles.star"] != out["steps/titles.star"] {
 		t.Fatalf("summary %q", summary)
 	}
 	// The reference pipeline: For each steps keep their flow steps, and an
@@ -276,7 +276,8 @@ func TestALegacyPipelineIsTranslated(t *testing.T) {
 }
 
 // A pipeline whose Starlark the definition can't hold faithfully isn't
-// translated: it is kept as it was, it says why, and it isn't edited.
+// translated: Translate keeps it as it was and says why, and Upgrade
+// keeps the whole program as the script of a flow's one step.
 func TestUntranslatablePipelinesAreKept(t *testing.T) {
 	cases := map[string]string{
 		"hand-written run": `load("@craggy/flow.star", "flow")
@@ -295,8 +296,16 @@ def run(ctx):
 		if tr.Translated || tr.Reason == "" || tr.Bundle[flow.FileName] != src || len(tr.Bundle) != 1 {
 			t.Errorf("%s: %+v", name, tr)
 		}
-		if _, _, err := flow.Apply(b, []flow.Op{{Op: "title", Title: "x"}}); err == nil || !strings.Contains(err.Error(), "still runs as it was written") {
-			t.Errorf("%s: edited: %v", name, err)
+		up, note, err := flow.Upgrade(b)
+		if err != nil || up[flow.ProgramScript] != src || !strings.Contains(note, "runs whole") {
+			t.Errorf("%s: upgraded: %q %v", name, note, err)
+		}
+		d, err := up.Definition()
+		if err != nil || len(d.Steps) != 1 || d.Steps[0].Script != flow.ProgramScript || d.Outputs["result"] != "program" {
+			t.Errorf("%s: the upgraded flow: %v", name, err)
+		}
+		if _, ok := up[flow.FileName]; ok || flow.IsLegacy(up) {
+			t.Errorf("%s: the legacy program is still a pipeline", name)
 		}
 		if p, err := b.Program(); err != nil || p != src {
 			t.Errorf("%s: the program isn't the original", name)

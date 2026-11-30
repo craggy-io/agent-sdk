@@ -12,39 +12,188 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// DefinitionFile is a pipeline's definition: the control document that
-// declares its header, its steps, their order and how each step's output
-// feeds later ones. Each step's work is a Starlark script of its own.
-const DefinitionFile = "pipeline.yaml"
+// DefinitionFile is a flow's definition (the contribution kind
+// core.flow@1): the control document that declares its header, its
+// steps, their order, how each step's output feeds later ones, what each
+// step runs (a Starlark script, a capability, an agent, a workflow or
+// another flow), what it repeats over, and the gates its work waits at.
+const DefinitionFile = "flow.yaml"
 
-// InputSource is how a step names one of the pipeline's inputs in its
+// ContributionKind is the contribution kind a flow is published under.
+const ContributionKind = "core.flow@1"
+
+// LegacyDefinitionFile is the pipeline.yaml a pipeline was declared in
+// before flows. Only Upgrade reads it.
+const LegacyDefinitionFile = "pipeline.yaml"
+
+// InputSource is how a step names one of the flow's inputs in its
 // inputs: "input.<name>".
 const InputSource = "input."
 
-// Definition is pipeline.yaml read.
+// ItemSource is how a step that repeats (forEach) names the item it runs
+// on: "item", or "item.<field>".
+const ItemSource = "item"
+
+// Definition is flow.yaml read.
 type Definition struct {
 	Title       string           `json:"title"`
 	Description string           `json:"description,omitempty"`
 	Inputs      map[string]Input `json:"inputs"`
 	InputOrder  []string         `json:"inputOrder"`
-	Requires    []string         `json:"requires"`
-	Steps       []StepDef        `json:"steps"`
+	// Outputs are what a run of the flow answers with, each a source as a
+	// step takes one: "<step>" or "<step>.<field>...". A flow that calls
+	// this one takes them as that step's output.
+	Outputs     map[string]string `json:"outputs,omitempty"`
+	OutputOrder []string          `json:"outputOrder,omitempty"`
+	Requires    []string          `json:"requires"`
+	// Limits are what one run of the whole flow may use: usd, minutes,
+	// calls.
+	Limits map[string]any `json:"limits,omitempty"`
+	Steps  []StepDef      `json:"steps"`
 }
 
-// StepDef is one step of a definition: what it is called, the script that
-// does its work, what it takes from the pipeline's inputs and from earlier
-// steps' outputs, and what it must run after besides.
+// Gate is a check a step's work waits at: before it starts, or before it
+// is done. When and Else are the control language's (the host checks
+// them): a gate whose when is {decision: person} waits for a person's
+// answer on that one work item.
+type Gate struct {
+	At      string `json:"at"`
+	When    any    `json:"when"`
+	Else    string `json:"else,omitempty"`
+	Retries int    `json:"retries,omitempty"`
+	Expires int    `json:"expires,omitempty"`
+}
+
+// Gate moments.
+const (
+	BeforeStart = "before-start"
+	BeforeDone  = "before-done"
+)
+
+// Step kinds: what a step runs.
+const (
+	RunScript     = "script"
+	RunCapability = "capability"
+	RunAgent      = "agent"
+	RunWorkflow   = "workflow"
+	RunFlow       = "flow"
+)
+
+// StepDef is one step of a definition: what it is called, what does its
+// work, what it takes from the flow's inputs and from earlier steps'
+// outputs, what it must run after besides, what it repeats over, and the
+// gates its work waits at.
 type StepDef struct {
-	ID     string `json:"id"`
-	Title  string `json:"title,omitempty"`
-	Script string `json:"script"`
-	// Inputs are the names the script reads from ctx["inputs"], each with
-	// its source: "input.<name>" for a pipeline input, "<step>" for a
-	// step's whole output, "<step>.<field>..." for a field of it.
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+	// Exactly one of Script, Capability, Agent (with Goal), Workflow and
+	// Flow says what runs the step. An agent step may leave Agent empty
+	// for the host's default agent, and then says its Goal.
+	Script     string `json:"script,omitempty"`
+	Capability string `json:"capability,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	Goal       string `json:"goal,omitempty"`
+	Workflow   string `json:"workflow,omitempty"`
+	// Flow names another flow the step runs and waits for: an installed
+	// one as <bundle>/<id>, pinned to the release installed when the
+	// calling run starts, or <bundle>/<id>@<digest> to pin one.
+	Flow string `json:"flow,omitempty"`
+	// Inputs are the names the step's work reads (a script's
+	// ctx["inputs"], a capability's arguments, an agent's brief), each
+	// with its source: "input.<name>" for a flow input, "<step>" for a
+	// step's whole output, "<step>.<field>..." for a field of it, and in
+	// a step that repeats "item" or "item.<field>" for what it runs on.
 	Inputs     map[string]string `json:"inputs,omitempty"`
 	InputOrder []string          `json:"inputOrder,omitempty"`
+	// With are fixed values the step's work is given beside its inputs.
+	With map[string]any `json:"with,omitempty"`
 	// After are steps it runs after without taking their output.
 	After []string `json:"after,omitempty"`
+	// ForEach makes the step a work item per thing it runs on: each
+	// element of a list ("input.<name>", "<step>", "<step>.<field>"), or,
+	// for a step that itself repeats, each of its items once it is done.
+	// Key is the field of an element that names its item; an element's
+	// place in the list when empty.
+	ForEach string `json:"forEach,omitempty"`
+	Key     string `json:"key,omitempty"`
+	// When and Else say whether an item of the step runs at all: the
+	// control language's transition, checked by the host.
+	When any    `json:"when,omitempty"`
+	Else string `json:"else,omitempty"`
+	// Gates are the checks each of its items waits at.
+	Gates []Gate `json:"gates,omitempty"`
+	// Limits are what one item's run may use: usd, minutes.
+	Limits map[string]any `json:"limits,omitempty"`
+	// Emits are the types of what the step leaves in the lab, when it
+	// leaves any.
+	Emits []string `json:"emits,omitempty"`
+}
+
+// Kind is what runs the step: RunScript, RunCapability, RunAgent,
+// RunWorkflow or RunFlow.
+func (s StepDef) Kind() string {
+	switch {
+	case s.Script != "":
+		return RunScript
+	case s.Capability != "":
+		return RunCapability
+	case s.Workflow != "":
+		return RunWorkflow
+	case s.Flow != "":
+		return RunFlow
+	case s.Agent != "" || s.Goal != "":
+		return RunAgent
+	}
+	return ""
+}
+
+// Runs is what the step names to run: its script, capability, agent (or
+// its goal for the default agent), workflow or flow.
+func (s StepDef) Runs() string {
+	switch s.Kind() {
+	case RunScript:
+		return s.Script
+	case RunCapability:
+		return s.Capability
+	case RunWorkflow:
+		return s.Workflow
+	case RunFlow:
+		return s.Flow
+	case RunAgent:
+		if s.Agent != "" {
+			return s.Agent
+		}
+		return s.Goal
+	}
+	return ""
+}
+
+// Asks reports whether a gate of the step waits on a person.
+func (s StepDef) Asks() bool {
+	for _, g := range s.Gates {
+		if g.Else == "ask" || mentionsDecision(g.When) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsDecision(v any) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			if k == "decision" || mentionsDecision(e) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range t {
+			if mentionsDecision(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Header is the definition's header, as a legacy pipeline.star's
@@ -102,8 +251,10 @@ var (
 	nameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-var definitionKeys = []string{"title", "description", "inputs", "requires", "steps"}
-var stepKeys = []string{"id", "title", "script", "inputs", "after"}
+var definitionKeys = []string{"title", "description", "inputs", "outputs", "requires", "limits", "steps"}
+var stepKeys = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
+	"forEach", "key", "when", "else", "gates", "limits", "emits"}
+var gateKeys = []string{"at", "when", "else", "retries", "expires"}
 var inputKeys = []string{"type", "label", "default", "dataset", "key", "where", "recipe", "params", "limit"}
 
 // ReadDefinition reads pipeline.yaml. It refuses fields it doesn't know,
@@ -129,6 +280,12 @@ func ReadDefinition(src []byte) (*Definition, error) {
 			return v.Decode(&d.Description)
 		case "requires":
 			return v.Decode(&d.Requires)
+		case "limits":
+			return decodeAny(v, &d.Limits)
+		case "outputs":
+			m, order, err := sources(v, "outputs")
+			d.Outputs, d.OutputOrder = m, order
+			return err
 		case "inputs":
 			if v.Kind != yaml.MappingNode {
 				return nodeErr(v, "inputs is a mapping of names to inputs")
@@ -170,7 +327,7 @@ func ReadDefinition(src []byte) (*Definition, error) {
 
 func readStepDef(n *yaml.Node) (StepDef, error) {
 	if n.Kind != yaml.MappingNode {
-		return StepDef{}, nodeErr(n, "a step is a mapping of id, title, script, inputs and after")
+		return StepDef{}, nodeErr(n, "a step is a mapping of id, title, what it runs, inputs and after")
 	}
 	s := StepDef{}
 	err := eachPair(n, stepKeys, "a step", func(key string, v *yaml.Node) error {
@@ -181,6 +338,62 @@ func readStepDef(n *yaml.Node) (StepDef, error) {
 			return v.Decode(&s.Title)
 		case "script":
 			return v.Decode(&s.Script)
+		case "capability":
+			return v.Decode(&s.Capability)
+		case "agent":
+			return v.Decode(&s.Agent)
+		case "goal":
+			return v.Decode(&s.Goal)
+		case "workflow":
+			return v.Decode(&s.Workflow)
+		case "flow":
+			return v.Decode(&s.Flow)
+		case "forEach":
+			return v.Decode(&s.ForEach)
+		case "key":
+			return v.Decode(&s.Key)
+		case "else":
+			return v.Decode(&s.Else)
+		case "when":
+			return decodeAny(v, &s.When)
+		case "with":
+			return decodeAny(v, &s.With)
+		case "limits":
+			return decodeAny(v, &s.Limits)
+		case "emits":
+			if v.Kind == yaml.ScalarNode {
+				s.Emits = []string{v.Value}
+				return nil
+			}
+			return v.Decode(&s.Emits)
+		case "gates":
+			if v.Kind != yaml.SequenceNode {
+				return nodeErr(v, "a step's gates is a list")
+			}
+			for _, gn := range v.Content {
+				if gn.Kind != yaml.MappingNode {
+					return nodeErr(gn, "a gate is a mapping of at, when, else, retries and expires")
+				}
+				var g Gate
+				if err := eachPair(gn, gateKeys, "a gate", func(k string, gv *yaml.Node) error {
+					switch k {
+					case "at":
+						return gv.Decode(&g.At)
+					case "when":
+						return decodeAny(gv, &g.When)
+					case "else":
+						return gv.Decode(&g.Else)
+					case "retries":
+						return gv.Decode(&g.Retries)
+					case "expires":
+						return gv.Decode(&g.Expires)
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+				s.Gates = append(s.Gates, g)
+			}
 		case "after":
 			if v.Kind == yaml.ScalarNode {
 				s.After = []string{v.Value}
@@ -188,26 +401,72 @@ func readStepDef(n *yaml.Node) (StepDef, error) {
 			}
 			return v.Decode(&s.After)
 		case "inputs":
-			if v.Kind != yaml.MappingNode {
-				return nodeErr(v, "a step's inputs is a mapping of names to sources")
-			}
-			s.Inputs = map[string]string{}
-			for i := 0; i+1 < len(v.Content); i += 2 {
-				name := v.Content[i].Value
-				if _, dup := s.Inputs[name]; dup {
-					return nodeErr(v.Content[i], "%s is taken twice", name)
-				}
-				var src string
-				if err := v.Content[i+1].Decode(&src); err != nil {
-					return nodeErr(v.Content[i+1], "%s's source is a string", name)
-				}
-				s.Inputs[name] = src
-				s.InputOrder = append(s.InputOrder, name)
-			}
+			m, order, err := sources(v, "a step's inputs")
+			s.Inputs, s.InputOrder = m, order
+			return err
 		}
 		return nil
 	})
 	return s, err
+}
+
+// sources reads a mapping of names to sources, in its order.
+func sources(v *yaml.Node, what string) (map[string]string, []string, error) {
+	if v.Kind != yaml.MappingNode {
+		return nil, nil, nodeErr(v, "%s is a mapping of names to sources", what)
+	}
+	m := map[string]string{}
+	var order []string
+	for i := 0; i+1 < len(v.Content); i += 2 {
+		name := v.Content[i].Value
+		if _, dup := m[name]; dup {
+			return nil, nil, nodeErr(v.Content[i], "%s is given twice", name)
+		}
+		var src string
+		if err := v.Content[i+1].Decode(&src); err != nil {
+			return nil, nil, nodeErr(v.Content[i+1], "%s's source is a string", name)
+		}
+		m[name] = src
+		order = append(order, name)
+	}
+	return m, order, nil
+}
+
+// decodeAny reads a node as JSON reads it: maps of strings, lists,
+// numbers as int64 or float64.
+func decodeAny[T any](v *yaml.Node, out *T) error {
+	var raw any
+	if err := v.Decode(&raw); err != nil {
+		return err
+	}
+	raw = number(jsonish(raw))
+	j, err := json.Marshal(raw)
+	if err != nil {
+		return nodeErr(v, "%v", err)
+	}
+	return json.Unmarshal(j, out)
+}
+
+// jsonish makes YAML's maps JSON's.
+func jsonish(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			t[k] = jsonish(e)
+		}
+		return t
+	case map[any]any:
+		out := map[string]any{}
+		for k, e := range t {
+			out[fmt.Sprint(k)] = jsonish(e)
+		}
+		return out
+	case []any:
+		for i, e := range t {
+			t[i] = jsonish(e)
+		}
+	}
+	return v
 }
 
 func readDefInput(n *yaml.Node, name string) (Input, error) {
@@ -298,11 +557,21 @@ func (d *Definition) Render() string {
 		ins.Content = append(ins.Content, scalar(name), inputNode(d.Inputs[name]))
 	}
 	put(doc, "inputs", ins)
+	if len(d.Outputs) > 0 {
+		m := mapping()
+		for _, name := range orderOf(d.OutputOrder, d.Outputs) {
+			m.Content = append(m.Content, scalar(name), scalar(d.Outputs[name]))
+		}
+		put(doc, "outputs", m)
+	}
 	reqs := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
 	for _, r := range d.Requires {
 		reqs.Content = append(reqs.Content, scalar(r))
 	}
 	put(doc, "requires", reqs)
+	if len(d.Limits) > 0 {
+		put(doc, "limits", flowNode(d.Limits))
+	}
 	steps := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, s := range d.Steps {
 		sn := mapping()
@@ -310,7 +579,12 @@ func (d *Definition) Render() string {
 		if s.Title != "" {
 			put(sn, "title", scalar(s.Title))
 		}
-		put(sn, "script", scalar(s.Script))
+		for _, kv := range [][2]string{{"script", s.Script}, {"capability", s.Capability}, {"agent", s.Agent},
+			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"forEach", s.ForEach}, {"key", s.Key}} {
+			if kv[1] != "" {
+				put(sn, kv[0], scalar(kv[1]))
+			}
+		}
 		if len(s.Inputs) > 0 {
 			m := mapping()
 			for _, name := range orderOf(s.InputOrder, s.Inputs) {
@@ -318,12 +592,43 @@ func (d *Definition) Render() string {
 			}
 			put(sn, "inputs", m)
 		}
+		if len(s.With) > 0 {
+			put(sn, "with", flowNode(s.With))
+		}
 		if len(s.After) > 0 {
-			after := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
-			for _, a := range s.After {
-				after.Content = append(after.Content, scalar(a))
+			put(sn, "after", flowList(s.After))
+		}
+		if s.When != nil {
+			put(sn, "when", flowNode(s.When))
+		}
+		if s.Else != "" {
+			put(sn, "else", scalar(s.Else))
+		}
+		if len(s.Gates) > 0 {
+			gates := &yaml.Node{Kind: yaml.SequenceNode}
+			for _, g := range s.Gates {
+				gn := mapping()
+				gn.Style = yaml.FlowStyle
+				put(gn, "at", scalar(g.At))
+				put(gn, "when", flowNode(g.When))
+				if g.Else != "" {
+					put(gn, "else", scalar(g.Else))
+				}
+				if g.Retries > 0 {
+					put(gn, "retries", flowNode(g.Retries))
+				}
+				if g.Expires > 0 {
+					put(gn, "expires", flowNode(g.Expires))
+				}
+				gates.Content = append(gates.Content, gn)
 			}
-			put(sn, "after", after)
+			put(sn, "gates", gates)
+		}
+		if len(s.Limits) > 0 {
+			put(sn, "limits", flowNode(s.Limits))
+		}
+		if len(s.Emits) > 0 {
+			put(sn, "emits", flowList(s.Emits))
 		}
 		steps.Content = append(steps.Content, sn)
 	}
@@ -377,6 +682,31 @@ func inputNode(in Input) *yaml.Node {
 
 func mapping() *yaml.Node { return &yaml.Node{Kind: yaml.MappingNode} }
 
+// flowNode is a value written inline, its maps with sorted keys.
+func flowNode(v any) *yaml.Node {
+	var n yaml.Node
+	_ = n.Encode(number(v))
+	var style func(*yaml.Node)
+	style = func(n *yaml.Node) {
+		if n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode {
+			n.Style = yaml.FlowStyle
+		}
+		for _, c := range n.Content {
+			style(c)
+		}
+	}
+	style(&n)
+	return &n
+}
+
+func flowList(items []string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, a := range items {
+		n.Content = append(n.Content, scalar(a))
+	}
+	return n
+}
+
 func put(m *yaml.Node, k string, v *yaml.Node) { m.Content = append(m.Content, scalar(k), v) }
 
 func scalar(s string) *yaml.Node {
@@ -406,21 +736,33 @@ func orderOf[V any](order []string, m map[string]V) []string {
 	return out
 }
 
-// Source is a step input's source read: a pipeline input (Input set), or
-// a step's output (Step set) with an optional field path into it.
+// Source is a step input's source read: a flow input (Input set), the
+// item a repeating step runs on (Item set), or a step's output (Step set),
+// with an optional field path into it.
 type Source struct {
 	Input string
+	Item  bool
 	Step  string
 	Path  []string
 }
 
-// ReadSource reads "input.<name>", "<step>" or "<step>.<field>...".
+// ReadSource reads "input.<name>", "item[.<field>...]", "<step>" or
+// "<step>.<field>...".
 func ReadSource(s string) (Source, error) {
 	if name, ok := strings.CutPrefix(s, InputSource); ok {
 		if !nameRE.MatchString(name) {
-			return Source{}, fmt.Errorf("%q names no pipeline input", s)
+			return Source{}, fmt.Errorf("%q names no flow input", s)
 		}
 		return Source{Input: name}, nil
+	}
+	if s == ItemSource || strings.HasPrefix(s, ItemSource+".") {
+		parts := strings.Split(s, ".")
+		for _, p := range parts[1:] {
+			if p == "" {
+				return Source{}, fmt.Errorf("%q has an empty field", s)
+			}
+		}
+		return Source{Item: true, Path: parts[1:]}, nil
 	}
 	parts := strings.Split(s, ".")
 	if !stepIDPattern.MatchString(parts[0]) {
@@ -438,6 +780,9 @@ func ReadSource(s string) (Source, error) {
 // those it names in after, in that order, each once.
 func (s StepDef) Needs() []string {
 	var out []string
+	if src, err := ReadSource(s.ForEach); s.ForEach != "" && err == nil && src.Step != "" {
+		out = append(out, src.Step)
+	}
 	for _, name := range orderOf(s.InputOrder, s.Inputs) {
 		if src, err := ReadSource(s.Inputs[name]); err == nil && src.Step != "" && !contains(out, src.Step) {
 			out = append(out, src.Step)
@@ -519,7 +864,7 @@ func StepTemplate(s StepDef) string {
 	b.WriteString("def run(ctx):\n")
 	names := orderOf(s.InputOrder, s.Inputs)
 	if len(names) == 0 {
-		b.WriteString("    # This step takes nothing yet. Wire inputs in pipeline.yaml and\n")
+		b.WriteString("    # This step takes nothing yet. Wire inputs in flow.yaml and\n")
 		b.WriteString("    # read them from ctx[\"inputs\"]. What run returns is this step's output.\n")
 		b.WriteString("    return None\n")
 		return b.String()

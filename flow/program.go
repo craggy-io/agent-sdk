@@ -27,6 +27,9 @@ func (b Bundle) Program() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !d.ScriptsOnly() {
+		return "", fmt.Errorf("flow: %s has steps that aren't scripts, repeat, or wait at a gate: a host runs it a step at a time", DefinitionFile)
+	}
 	steps, err := d.Order()
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", DefinitionFile, err)
@@ -60,3 +63,14 @@ func (b Bundle) Program() (string, error) {
 }
 
 func scriptAlias(i int) string { return "_step_" + strconv.Itoa(i) }
+
+// ScriptsOnly reports a flow whose steps are all scripts that run once
+// with no when and no gates: the flows Program can make one program of.
+func (d *Definition) ScriptsOnly() bool {
+	for _, s := range d.Steps {
+		if s.Kind() != RunScript || s.ForEach != "" || s.When != nil || len(s.Gates) > 0 || len(s.With) > 0 {
+			return false
+		}
+	}
+	return true
+}

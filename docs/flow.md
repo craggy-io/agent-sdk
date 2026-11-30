@@ -1,11 +1,19 @@
 # flow
 
-A pipeline is a bundle of files. Its `pipeline.yaml` is a control document
-that declares the pipeline: its title, its inputs, the capabilities it
-requires, and its steps, with their order and how each step's output feeds
-later steps. Each step names a Starlark script that does that step's work.
-Craggy Studio edits and runs pipelines in the cloud; the harness runs the
-same folders in its core and edits them with `core.pipelines.*`.
+A flow is a bundle of files published as the contribution kind
+`core.flow@1`. Its `flow.yaml` is a control document that declares the
+flow: its title, its inputs and outputs, the capabilities it requires,
+its limits, and its steps, with their order, how each step's output feeds
+later steps, what runs each step (a Starlark script, a capability, an
+agent's goal, a workflow or another flow), what a step repeats over, and
+the gates its work waits at. A pipeline is the plainest flow: steps that
+are scripts, run once each, in order. Craggy Studio edits flows and runs
+the ones whose steps are all scripts in the cloud; the harness runs every
+flow in its core, a work item per step and per thing a step repeats over,
+and edits them with `core.flows.*`.
+
+The formats flows replaced, `pipeline.yaml` and a whole-program
+`pipeline.star`, are read in one place only: `Upgrade` (below).
 
 ```yaml
 title: Evidence review
@@ -50,26 +58,44 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
 
 ## The definition
 
-- `pipeline.yaml` takes `title`, `description`, `inputs`, `requires` and
-  `steps`, and nothing else: a misspelt field is an error, never dropped.
+- `flow.yaml` takes `title`, `description`, `inputs`, `outputs`,
+  `requires`, `limits` and `steps`, and nothing else: a misspelt field is
+  an error, never dropped.
   `ReadDefinition` reads it; `Definition.Render` writes it canonically,
   inputs and step inputs in the order they were declared.
 - An input is a dataset's rows (`{dataset, key, where, recipe, params,
   limit}`) or one value the run is given (`{type, label, default}`, a type
   from `ValueTypes`).
-- A step is `{id, title, script, inputs, after}`. `inputs` names what its
-  script reads from `ctx["inputs"]`, each with a source: `input.<name>` for
-  a pipeline input, `<step>` for a step's whole output, `<step>.<field>...`
-  for a field of it. `after` lists steps it runs after without taking
-  their output.
+- A step is `{id, title, inputs, with, after}` and exactly one of
+  `script`, `capability`, `agent` (with its `goal`; `goal` alone is the
+  host's default agent), `workflow` and `flow` (`<bundle>/<id>`, pinned
+  when a run starts, or `@<digest>`). `inputs` names what its work reads
+  (a script's `ctx["inputs"]`, a capability's arguments, an agent's
+  brief), each with a source: `input.<name>` for a flow input, `<step>`
+  for a step's whole output, `<step>.<field>...` for a field of it, and
+  `item` or `item.<field>` in a step that repeats. `with` are fixed values
+  beside them. `after` lists steps it runs after without taking their
+  output.
+- `forEach` makes a step a work item per thing: each element of a list
+  (`input.<name>`, `<step>`, `<step>.<field>`), or, over a step that itself
+  repeats, each of that step's items once it is done, under the same key;
+  `key` is the field that names an element's item. So an approval of one
+  item lets only that item's later work go on.
+- `when` and `else` (wait, skip, fail, ask) are the control language's
+  transition for whether an item runs at all; `gates` are
+  `{at: before-start|before-done, when, else, retries, expires}`, and a
+  gate whose `when` names `decision` waits for a person (`StepDef.Asks`).
+  The host checks the transitions; `flow` checks their shape.
+- `limits` are `{usd, minutes, calls}` for a whole run and `{usd,
+  minutes}` for one item's; `emits` names the types a step leaves in the
+  lab; `outputs` are what a run answers with, which a flow that calls it
+  takes as that step's output.
 - `Definition.Order` is the run's order: each step after what it takes and
   what it names in `after`, otherwise in the order listed. A step that
   needs one that doesn't exist, or steps that need each other in a cycle,
   are errors.
-- The control language's words, where they mean the same thing: a step
-  has an `id`, a `title` and an `after`. A pipeline step has no `when`,
-  `gates` or `forEach`: a pipeline never waits on a person, and a person's
-  approval is a gate on the plan step or station that carries it.
+- The control language's words mean the same thing here: `id`, `title`,
+  `after`, `forEach`, `when`, `else`, `gates`, `limits`, `emits`.
 
 ## A step's script
 
@@ -90,7 +116,10 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
 
 ## The program a host runs
 
-`Bundle.Program` makes, from `pipeline.yaml`, the Starlark a host runs as
+A host that runs a flow a step at a time (the harness) runs each script
+step's script with `run` as its entry. For a flow whose steps are all
+scripts run once (`Definition.ScriptsOnly`), `Bundle.Program` makes, from
+`flow.yaml`, the Starlark a host can run as one program, as
 `pipeline.star`: it loads each step's script and calls
 `flow.run_pipeline(ctx, PLAN, scripts)` with the steps in `Order`. The
 runner gives each script what its step takes, keeps each output for the
@@ -122,9 +151,21 @@ alone.
 - `input` and `title` change the header.
 - After an op, what the scripts call joins `requires`; nothing is removed.
 
-## Legacy pipelines and translation
+## Upgrading pipelines
 
-A bundle without `pipeline.yaml` is a legacy `pipeline.star`: a
+`Upgrade` is the one place the replaced formats are read. A bundle with
+`pipeline.yaml` has it renamed `flow.yaml` (every field it has means the
+same). A whole-program `pipeline.star` is translated (below) when that can
+be done faithfully, and otherwise kept byte for byte as `steps/program.star`,
+the script of the flow's one step `program`, which takes every input and
+whose output is the flow's `result`: it runs as it was written. A bundle
+that is a flow already comes back unchanged, so upgrading twice is safe.
+`IsLegacy` says whether a bundle needs it; `Apply` upgrades a legacy
+bundle before its first edit.
+
+### Translation
+
+A legacy `pipeline.star`: a
 `pipeline()` header, a `STEPS` list of flow steps and `run(ctx)` calling
 `flow.run(ctx, STEPS)`. `Program` returns it as it was written, so a pinned
 version, a published release and a run that resumes replay the program they
@@ -144,9 +185,8 @@ pipeline it can't translate faithfully: a hand-written `run()` with no
 `STEPS`, a `run()` that does more than `flow.run(ctx, STEPS)`, `STEPS`
 used anywhere else, a Code step whose function changes the variables
 it is handed, a step id a definition can't hold, or a step that reads an
-input and a variable of the same name. Such a pipeline still runs as
-written and can't be edited as steps. `Apply` on a legacy bundle
-translates it first, so the first edit leaves a definition.
+input and a variable of the same name. `Upgrade` keeps such a pipeline
+whole as one script step.
 
 ## Flow steps
 
@@ -232,8 +272,10 @@ harness's run journal do.
 `Env` holds what only the host knows: its name for messages, what it
 serves, its models and their output caps, its datasets, namespaces a
 pipeline may never name (`Forbid`), whether it gives value inputs
-(`Values`), and its installed agents and workflows (`Agent`, `Workflow`).
-A host without them refuses steps that need them.
+(`Values`), its installed agents, workflows, capabilities and flows
+(`Agent`, `Workflow`, `Capability`, `Flow`), and the step kinds it runs
+(`Runs`: Craggy Studio runs scripts). A host without them refuses steps
+that need them.
 
 
 A Save as dataset step can use a complete content schema from the pipeline bundle.

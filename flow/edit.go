@@ -42,7 +42,12 @@ type Op struct {
 
 // defFields are what an edit op sets on a step of the definition; any
 // other field is an argument of the flow step its script runs.
-var defFields = []string{"id", "title", "script", "inputs", "after"}
+var defFields = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
+	"forEach", "key", "when", "else", "gates", "limits", "emits"}
+
+// runFields are the fields that say what runs a step: setting one clears
+// the others.
+var runFields = []string{"script", "capability", "agent", "workflow", "flow"}
 
 // Apply returns the bundle with the ops applied, and a one-line summary of
 // what changed. The bundle passed in is unchanged. A legacy pipeline.star
@@ -50,13 +55,13 @@ var defFields = []string{"id", "title", "script", "inputs", "after"}
 // one that can't be translated faithfully isn't edited at all.
 func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 	var said []string
-	if !b.IsDefinition() {
-		t := Translate(b)
-		if !t.Translated {
-			return nil, "", fmt.Errorf("this pipeline can't be edited as steps: %s. It still runs as it was written", t.Reason)
+	if IsLegacy(b) {
+		up, note, err := Upgrade(b)
+		if err != nil {
+			return nil, "", err
 		}
-		b = t.Bundle
-		said = append(said, "gave each step a script of its own")
+		b = up
+		said = append(said, note)
 	}
 	out := b.Clone()
 	d, err := out.Definition()
@@ -87,7 +92,7 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 			if d.Step(s.ID) != nil {
 				return fail("a step %q already exists", s.ID)
 			}
-			if _, exists := out[s.Script]; !exists {
+			if _, exists := out[s.Script]; s.Script != "" && !exists {
 				out[s.Script] = script
 				scripts = true
 			}
@@ -161,8 +166,8 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 				return fail("%v", err)
 			}
 			switch {
-			case op.Path == FileName:
-				return fail("a pipeline written as %s has no %s: its steps' scripts do the work", DefinitionFile, FileName)
+			case op.Path == FileName || op.Path == LegacyDefinitionFile:
+				return fail("a flow is declared in %s, and its steps' scripts do the work: it has no %s", DefinitionFile, op.Path)
 			case op.Path == DefinitionFile:
 				if op.Text == nil {
 					return fail("%s can't be removed", DefinitionFile)
@@ -178,6 +183,9 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 				// A step written into the source whose script isn't there
 				// yet starts from the template, as an added one does.
 				for _, s := range d.Steps {
+					if s.Script == "" {
+						continue
+					}
 					if _, ok := out[s.Script]; !ok && checkScriptPath(s.Script) == nil {
 						out[s.Script] = StepTemplate(s)
 						scripts = true
@@ -269,13 +277,16 @@ func newStep(b Bundle, d *Definition, op Op) (StepDef, string, error) {
 		if err := checkStepDef(s); err != nil {
 			return s, "", err
 		}
+		s.InputOrder = orderOf(s.InputOrder, s.Inputs)
+		if s.Kind() != "" && s.Kind() != RunScript {
+			return s, "", nil
+		}
 		if s.Script == "" {
 			s.Script = ScriptPath(s.ID)
 		}
 		if err := checkScriptPath(s.Script); err != nil {
 			return s, "", err
 		}
-		s.InputOrder = orderOf(s.InputOrder, s.Inputs)
 		return s, StepTemplate(s), nil
 	case op.Step != nil:
 		fs := op.Step
@@ -365,6 +376,42 @@ func checkStepDef(s StepDef) error {
 	return nil
 }
 
+// clearRun takes away what runs s, its script too when no other step
+// runs it, so another kind can be set.
+func clearRun(b Bundle, d *Definition, s *StepDef) {
+	if s.Script != "" {
+		shared := false
+		for _, other := range d.Steps {
+			shared = shared || (other.ID != s.ID && other.Script == s.Script)
+		}
+		if !shared {
+			delete(b, s.Script)
+		}
+	}
+	s.Script, s.Capability, s.Agent, s.Goal, s.Workflow, s.Flow = "", "", "", "", "", ""
+}
+
+func setString(s *StepDef, name, v string) {
+	switch name {
+	case "capability":
+		s.Capability = v
+	case "agent":
+		s.Agent = v
+	case "goal":
+		s.Goal = v
+	case "workflow":
+		s.Workflow = v
+	case "flow":
+		s.Flow = v
+	case "forEach":
+		s.ForEach = v
+	case "key":
+		s.Key = v
+	case "else":
+		s.Else = v
+	}
+}
+
 func checkScriptPath(p string) error {
 	if err := CheckPath(p); err != nil {
 		return err
@@ -408,6 +455,48 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			if err := checkStepDef(*s); err != nil {
 				return nil, err
 			}
+		case "capability", "agent", "goal", "workflow", "flow", "forEach", "key", "else":
+			var v string
+			if err := json.Unmarshal(raw, &v); err != nil && string(raw) != "null" {
+				return nil, fmt.Errorf("%s is a string", name)
+			}
+			if contains(runFields, name) && v != "" {
+				clearRun(b, d, s)
+			}
+			setString(s, name, v)
+		case "with", "when", "limits":
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return nil, fmt.Errorf("%s: %v", name, err)
+			}
+			switch name {
+			case "when":
+				s.When = v
+			case "with":
+				m, ok := v.(map[string]any)
+				if v != nil && !ok {
+					return nil, fmt.Errorf("with is a mapping of names to values")
+				}
+				s.With = m
+			case "limits":
+				m, ok := v.(map[string]any)
+				if v != nil && !ok {
+					return nil, fmt.Errorf("limits is a mapping: usd, minutes")
+				}
+				s.Limits = m
+			}
+		case "gates":
+			var gates []Gate
+			if err := json.Unmarshal(raw, &gates); err != nil {
+				return nil, fmt.Errorf("gates is a list of {at, when, else}: %v", err)
+			}
+			s.Gates = gates
+		case "emits":
+			var emits []string
+			if err := json.Unmarshal(raw, &emits); err != nil {
+				return nil, fmt.Errorf("emits is a list of types")
+			}
+			s.Emits = emits
 		case "script":
 			var p string
 			if err := json.Unmarshal(raw, &p); err != nil {
@@ -415,6 +504,16 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			}
 			if err := checkScriptPath(p); err != nil {
 				return nil, err
+			}
+			if s.Script == "" {
+				clearRun(b, d, s)
+				if _, ok := b[p]; !ok {
+					t := *s
+					t.Script = p
+					b[p] = StepTemplate(t)
+				}
+				s.Script = p
+				continue
 			}
 			if _, ok := b[p]; !ok {
 				// A script given a new path moves there.

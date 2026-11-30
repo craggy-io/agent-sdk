@@ -1,0 +1,142 @@
+package flow_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/craggy-io/agent-sdk/flow"
+)
+
+const researchReview = `title: Research review
+description: Rank candidates, investigate each, a person reviews each, verify what they let through.
+inputs:
+  candidates: {type: json, label: Candidates}
+outputs:
+  verified: verify
+requires: []
+limits: {usd: 5, minutes: 60}
+steps:
+  - id: rank
+    title: Rank the candidates
+    script: steps/rank.star
+    inputs: {candidates: input.candidates}
+  - id: investigate
+    title: Investigate each
+    script: steps/investigate.star
+    forEach: rank
+    key: id
+    inputs: {candidate: item}
+    gates:
+      - {at: before-done, when: {decision: person}, else: wait}
+  - id: verify
+    title: Verify each one let through
+    capability: research.verify@1
+    forEach: investigate
+    inputs: {evidence: item}
+    with: {strict: true}
+`
+
+func research() flow.Bundle {
+	return flow.Bundle{
+		flow.DefinitionFile:      researchReview,
+		"steps/rank.star":        "def run(ctx):\n    return ctx[\"inputs\"][\"candidates\"]\n",
+		"steps/investigate.star": "def run(ctx):\n    return {\"id\": ctx[\"inputs\"][\"candidate\"][\"id\"]}\n",
+	}
+}
+
+// A flow says what runs each step, what it repeats over and its gates,
+// and reads back as it was written.
+func TestAFlowReadsAndRendersItsControl(t *testing.T) {
+	b := research()
+	d, err := b.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := d.Step("investigate")
+	if inv.Kind() != flow.RunScript || inv.ForEach != "rank" || inv.Key != "id" || !inv.Asks() || inv.Gates[0].At != flow.BeforeDone {
+		t.Fatalf("investigate: %+v", inv)
+	}
+	ver := d.Step("verify")
+	if ver.Kind() != flow.RunCapability || ver.With["strict"] != true || ver.Asks() {
+		t.Fatalf("verify: %+v", ver)
+	}
+	if d.Outputs["verified"] != "verify" || d.Limits["usd"] == nil {
+		t.Fatalf("flow: %+v", d)
+	}
+	again, err := flow.ReadDefinition([]byte(d.Render()))
+	if err != nil {
+		t.Fatalf("rendered:\n%s\n%v", d.Render(), err)
+	}
+	if again.Render() != d.Render() {
+		t.Fatalf("not stable:\n%s\n---\n%s", d.Render(), again.Render())
+	}
+	if needs := ver.Needs(); len(needs) != 1 || needs[0] != "investigate" {
+		t.Fatalf("verify needs %v", needs)
+	}
+	if probs := flow.Validate(b, flow.Env{Values: true}); len(probs) > 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+	if _, err := b.Program(); err == nil {
+		t.Fatal("a flow with gates was made one program")
+	}
+}
+
+// What a flow says wrong of its control is a problem at its step.
+func TestAFlowsControlIsChecked(t *testing.T) {
+	cases := []struct{ from, to, want string }{
+		{"    capability: research.verify@1\n", "", "says what runs it"},
+		{"    capability: research.verify@1\n", "    capability: research.verify@1\n    workflow: other\n", "is run by one of"},
+		{"forEach: investigate", "forEach: nowhere", "isn't another step"},
+		{"key: id", "", ""},
+		{"    forEach: rank\n    key: id\n", "", "takes candidate from the item"},
+		{"at: before-done", "at: later", "before-start or before-done"},
+		{"else: wait}", "else: later}", "wait, skip, fail or ask"},
+		{"verified: verify", "verified: input.candidates", "comes from a step"},
+		{"limits: {usd: 5, minutes: 60}", "limits: {tokens: 5}", "limits are"},
+		{"capability: research.verify@1", "capability: Verify", "is not a capability"},
+		{"capability: research.verify@1", "flow: craggy.research/verify@sha256:ab", ""},
+		{"capability: research.verify@1", "agent: researcher", "says its goal"},
+	}
+	for _, c := range cases {
+		b := research()
+		b[flow.DefinitionFile] = strings.Replace(researchReview, c.from, c.to, 1)
+		probs := flow.Validate(b, flow.Env{Values: true})
+		got := ""
+		for _, p := range probs {
+			got += p.Error() + "\n"
+		}
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("%q -> %q: want %q, got %q", c.from, c.to, c.want, got)
+		}
+	}
+	b := research()
+	if probs := flow.Validate(b, flow.Env{Values: true, Runs: []string{flow.RunScript}}); len(probs) != 1 || !strings.Contains(probs[0].Message, "doesn't run") {
+		t.Fatalf("a host that runs scripts alone: %v", probs)
+	}
+}
+
+// pipeline.yaml is upgraded to flow.yaml once; an upgraded bundle is a
+// flow and upgrading it again changes nothing.
+func TestAPipelineIsUpgradedOnce(t *testing.T) {
+	old := flow.Bundle{
+		flow.LegacyDefinitionFile: "title: Old\ninputs: {n: {type: number, default: 2}}\nrequires: []\nsteps:\n  - id: a\n    script: steps/a.star\n    inputs: {n: input.n}\n",
+		"steps/a.star":            "def run(ctx):\n    return ctx[\"inputs\"][\"n\"]\n",
+	}
+	if !flow.IsLegacy(old) {
+		t.Fatal("pipeline.yaml isn't legacy")
+	}
+	up, note, err := flow.Upgrade(old)
+	if err != nil || note == "" || flow.IsLegacy(up) {
+		t.Fatalf("%q %v", note, err)
+	}
+	if _, ok := up[flow.LegacyDefinitionFile]; ok || up["steps/a.star"] != old["steps/a.star"] {
+		t.Fatalf("upgraded: %v", up.Paths())
+	}
+	again, note, err := flow.Upgrade(up)
+	if err != nil || note != "" || again.Digest() != up.Digest() {
+		t.Fatalf("again: %q %v", note, err)
+	}
+	if probs := flow.Validate(up, flow.Env{Values: true}); len(probs) > 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+}
