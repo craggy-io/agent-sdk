@@ -43,7 +43,7 @@ type Op struct {
 // defFields are what an edit op sets on a step of the definition; any
 // other field is an argument of the flow step its script runs.
 var defFields = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
-	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output"}
+	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output", "follows"}
 
 // runFields are the fields that say what runs a step: setting one clears
 // the others.
@@ -412,6 +412,8 @@ func setString(s *StepDef, name, v string) {
 		s.Flow = v
 	case "station":
 		s.Station = v
+	case "follows":
+		s.Follows = v
 	case "key":
 		s.Key = v
 	case "else":
@@ -462,7 +464,7 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			if err := checkStepDef(*s); err != nil {
 				return nil, err
 			}
-		case "capability", "agent", "goal", "workflow", "flow", "station", "key", "else":
+		case "capability", "agent", "goal", "workflow", "flow", "station", "follows", "key", "else":
 			var v string
 			if err := json.Unmarshal(raw, &v); err != nil && string(raw) != "null" {
 				return nil, fmt.Errorf("%s is a string", name)

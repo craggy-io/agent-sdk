@@ -88,7 +88,9 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
   The host checks the transitions; `flow` checks their shape.
 - A flow can also work over what a lab holds, as a campaign runs it:
   `station` runs a step at a station (a reusable gated step, `<station>`
-  of the flow's bundle or `<bundle>/<station>`, given `with`); `accepts`
+  of the flow's bundle or `<bundle>/<station>`, given `with`); `follows`
+  names the step whose work in the lab a step runs on, once it is done
+  (what a station step is brought; `after` only waits); `accepts`
   are the types the lab must hold for a step to be ready; `forEach`
   written as a mapping `{from: <step>, type: <type>}` or `{from: <step>,
   rows: <table type>, where, key}` repeats over the artifacts, or the

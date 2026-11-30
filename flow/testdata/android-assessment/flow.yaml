@@ -35,7 +35,7 @@ steps:
   - id: shared-objects
     title: List the shared objects
     station: shared-objects
-    after: [decompile]
+    follows: decompile
     emits: [artifact.table]
     show: {count: rows}
   - id: dangerous-functions

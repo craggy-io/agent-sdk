@@ -144,6 +144,9 @@ type StepDef struct {
 	// Emits are the types of what the step leaves in the lab, when it
 	// leaves any: its work is done when the lab holds each.
 	Emits []string `json:"emits,omitempty"`
+	// Follows is the step whose work in the lab this one runs on, once,
+	// after it is done: what a station step is brought. After only waits.
+	Follows string `json:"follows,omitempty"`
 	// Station runs the step at a station, a reusable gated step:
 	// <station> of the flow's own bundle, or <bundle>/<station>; with are
 	// what it is given.
@@ -291,7 +294,7 @@ var (
 
 var definitionKeys = []string{"title", "description", "version", "takes", "inputs", "outputs", "requires", "limits", "steps"}
 var stepKeys = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
-	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output"}
+	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output", "follows"}
 var eachKeys = []string{"from", "type", "rows", "where", "key"}
 var gateKeys = []string{"at", "when", "else", "retries", "expires"}
 var inputKeys = []string{"type", "label", "default", "dataset", "key", "where", "recipe", "params", "limit"}
@@ -417,6 +420,8 @@ func readStepDef(n *yaml.Node) (StepDef, error) {
 			return v.Decode(&s.ForEach)
 		case "station":
 			return v.Decode(&s.Station)
+		case "follows":
+			return v.Decode(&s.Follows)
 		case "accepts":
 			return v.Decode(&s.Accepts)
 		case "requires":
@@ -663,7 +668,7 @@ func (d *Definition) Render() string {
 			put(sn, "title", scalar(s.Title))
 		}
 		for _, kv := range [][2]string{{"script", s.Script}, {"capability", s.Capability}, {"agent", s.Agent},
-			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"station", s.Station}, {"forEach", s.ForEach}, {"key", s.Key}} {
+			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"station", s.Station}, {"follows", s.Follows}, {"forEach", s.ForEach}, {"key", s.Key}} {
 			if kv[1] != "" {
 				put(sn, kv[0], scalar(kv[1]))
 			}
@@ -904,6 +909,9 @@ func (s StepDef) Needs() []string {
 	}
 	if s.Each != nil && s.Each.From != "" {
 		out = append(out, s.Each.From)
+	}
+	if s.Follows != "" && !contains(out, s.Follows) {
+		out = append(out, s.Follows)
 	}
 	for _, name := range orderOf(s.InputOrder, s.Inputs) {
 		if src, err := ReadSource(s.Inputs[name]); err == nil && src.Step != "" && !contains(out, src.Step) {

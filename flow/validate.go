@@ -345,6 +345,12 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 				v.add(f, s.ID, "names the agent %s, which isn't installed", s.Agent)
 			}
 		}
+		if s.Follows != "" && (!ids[s.Follows] || s.Follows == s.ID) {
+			v.add(f, s.ID, "follows %s, which isn't another step", s.Follows)
+		}
+		if s.Follows != "" && (s.Each != nil || s.ForEach != "") {
+			v.add(f, s.ID, "a step that repeats runs on what its forEach names: give it no follows")
+		}
 		if s.Each != nil {
 			e := s.Each
 			switch {
