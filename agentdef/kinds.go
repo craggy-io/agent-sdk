@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/craggy-io/foundation-kit/trigger"
-	"github.com/craggy-io/script-services/triggercompile"
 	"io/fs"
 	"path"
 	"strings"
@@ -57,7 +55,6 @@ type Workflow struct {
 	Name        string
 	Description string
 	Unit        *starcompile.Unit
-	Triggers    []trigger.Spec
 	InputSchema json.RawMessage
 }
 
@@ -76,11 +73,11 @@ var workflowBuiltins = []string{
 // WorkflowBuiltins returns the predeclared names workflow files are
 // checked against when they load.
 func WorkflowBuiltins() []string {
-	return append(append([]string(nil), workflowBuiltins...), triggercompile.Names()...)
+	return append([]string(nil), workflowBuiltins...)
 }
 
 // Compilers returns the compilers for AgentKind, SkillKind,
-// WorkflowKind, WorkflowBindingKind and SlotFillerKind. Open uses them; a host that builds its own catalog with
+// WorkflowKind and SlotFillerKind. Open uses them; a host that builds its own catalog with
 // bundle.Load adds them.
 //
 // Agent and workflow files compile through script-services' shared
@@ -92,7 +89,6 @@ func WorkflowBuiltins() []string {
 // reloads.
 func Compilers() []bundle.AnyCompiler {
 	return []bundle.AnyCompiler{
-		bindingCompiler(),
 		fillerCompiler(),
 		bundle.Compile(AgentKind, agentCompiler),
 		bundle.Compile(SkillKind, compileSkill),
@@ -170,11 +166,6 @@ func compileWorkflow(ctx context.Context, u *starcompile.Unit) (bundle.Compiled[
 	w, err := workflowDeclaration(ctx, u)
 	if err != nil {
 		return bundle.Compiled[*Workflow]{}, u.Diagnostics(err)
-	}
-	for _, spec := range w.Triggers {
-		if err := ValidateMapping(spec, w.InputSchema); err != nil {
-			return bundle.Compiled[*Workflow]{}, u.Diagnostics(err)
-		}
 	}
 	return bundle.Compiled[*Workflow]{Value: w}, nil
 }

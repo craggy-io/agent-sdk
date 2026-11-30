@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/craggy-io/agent-sdk/agentdef"
 	scriptschema "github.com/craggy-io/script-services/schema"
-	"github.com/craggy-io/script-services/triggercompile"
 	"go.starlark.net/starlark"
 )
 
@@ -49,9 +48,6 @@ func predeclared(e *exec) starlark.StringDict {
 		"close":        b("close", controlBuiltin("close")),
 		"status":       b("status", controlBuiltin("status")),
 		"list_agents":  b("list_agents", builtinListAgents),
-	}
-	for name, value := range triggercompile.Builtins() {
-		pre[name] = value
 	}
 	if e.chat != nil {
 		// A chat turn runs its roles, one after another or side by side,

@@ -190,4 +190,4 @@ config YAML) out of the core module graph.
 Live OpenRouter tests are skipped unless `OPENROUTER_API_KEY` is set and
 `AGENT_SDK_LIVE=1`.
 
-See [shared triggers](docs/triggers.md) for event bindings, schedules and durable admission.
+Workflows name no triggers of their own. A host attaches them: craggy-harness runs a workflow from a `core.trigger@1` contribution.
