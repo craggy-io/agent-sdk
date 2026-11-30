@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -138,5 +139,29 @@ func TestAPipelineIsUpgradedOnce(t *testing.T) {
 	}
 	if probs := flow.Validate(up, flow.Env{Values: true}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
+	}
+}
+
+// Removing a step takes the outputs it answered with it; renaming one
+// follows through what repeats over it and the flow's outputs.
+func TestEditsKeepAFlowsWiringWhole(t *testing.T) {
+	b := research()
+	renamed, _, err := flow.Apply(b, []flow.Op{{Op: "edit", ID: "investigate", Set: map[string]json.RawMessage{"id": json.RawMessage(`"inspect"`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := renamed.Definition()
+	if d.Step("verify").ForEach != "inspect" {
+		t.Fatalf("verify repeats over %q", d.Step("verify").ForEach)
+	}
+	removed, _, err := flow.Apply(b, []flow.Op{{Op: "remove", ID: "verify"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := flow.Validate(removed, flow.Env{Values: true}); len(probs) > 0 {
+		t.Fatalf("after removing verify: %v", probs)
+	}
+	if d, _ := removed.Definition(); len(d.Outputs) != 0 {
+		t.Fatalf("outputs: %v", d.Outputs)
 	}
 }

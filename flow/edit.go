@@ -151,6 +151,13 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 			for j := range d.Steps {
 				d.Steps[j].After = without(d.Steps[j].After, op.ID)
 			}
+			// What the flow answered from the step goes with it.
+			for name, src := range d.Outputs {
+				if src == op.ID || strings.HasPrefix(src, op.ID+".") {
+					delete(d.Outputs, name)
+					d.OutputOrder = without(d.OutputOrder, name)
+				}
+			}
 			used := false
 			for _, other := range d.Steps {
 				used = used || other.Script == gone.Script
@@ -556,6 +563,14 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 					if src == old || strings.HasPrefix(src, old+".") {
 						o.Inputs[name] = id + strings.TrimPrefix(src, old)
 					}
+				}
+				if o.ForEach == old || strings.HasPrefix(o.ForEach, old+".") {
+					o.ForEach = id + strings.TrimPrefix(o.ForEach, old)
+				}
+			}
+			for name, src := range d.Outputs {
+				if src == old || strings.HasPrefix(src, old+".") {
+					d.Outputs[name] = id + strings.TrimPrefix(src, old)
 				}
 			}
 		}
