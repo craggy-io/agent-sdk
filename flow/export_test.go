@@ -139,7 +139,7 @@ func TestExportIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `flow.export(id = "as_csv", over = "posts", format = "json", path = "data/posts.csv"),`; !strings.Contains(b[flow.FileName], want) {
-		t.Fatalf("no %s in:\n%s", want, b[flow.FileName])
+	if want := `flow.export(id = "as_csv", over = "posts", format = "json", path = "data/posts.csv"))`; !strings.Contains(b["steps/as_csv.star"], want) {
+		t.Fatalf("no %s in:\n%s", want, b["steps/as_csv.star"])
 	}
 }

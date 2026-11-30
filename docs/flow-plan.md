@@ -1,6 +1,6 @@
 # Plan: one flow library for Studio and the harness
 
-Status: being built (2026-11-21). Section 6 records what was done.
+Status: built (2026-11-21). Section 6 records what was done. On 2026-11-30 the format changed: a pipeline is `pipeline.yaml`, declaring its steps and their wiring, with a Starlark script per step; `STEPS` in `pipeline.star` is the legacy form, still run as written and translated on its first edit ([flow.md](flow.md)).
 
 ## 1. Why
 

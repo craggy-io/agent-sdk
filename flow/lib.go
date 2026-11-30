@@ -7,8 +7,10 @@ import (
 	"strings"
 )
 
-// Lib is the Starlark library every pipeline loads as Module: a function
-// per step kind and flow.run, which runs STEPS. Its steps call capabilities
+// Lib is the Starlark library every pipeline loads as Module: the runner
+// of a definition's steps (flow.run_pipeline, which Program calls), a
+// function per flow step kind, flow.step, which runs one flow step in a
+// step's script, and flow.run, which runs a legacy pipeline's STEPS. Its steps call capabilities
 // with the host's call(ref, **args) built-in and report progress with
 // print() lines that ReadEvent reads. It also needs struct and json among
 // the host's built-ins.
@@ -45,7 +47,7 @@ func ReadEvent(line string) (Event, bool) {
 }
 
 // Modules are the files a run loads: Lib as Module and the bundle's own
-// .star files but pipeline.star.
+// .star files (each step's script among them) but pipeline.star.
 func (b Bundle) Modules() map[string]string {
 	out := map[string]string{Module: Lib}
 	for p, text := range b {

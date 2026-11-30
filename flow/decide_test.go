@@ -57,7 +57,7 @@ func TestDecideStep(t *testing.T) {
 }
 
 func TestDecideStepProblems(t *testing.T) {
-	src := strings.Replace(flow.Template(flow.Header{Title: "Bad", Requires: []string{"core.models.decide@1"}}), "STEPS = []",
+	src := strings.Replace(legacy(flow.Header{Title: "Bad", Requires: []string{"core.models.decide@1"}}), "STEPS = []",
 		`STEPS = [
     flow.code(id = "x", fn = f, out = "doc"),
     flow.decide(id = "a", question = "Which?", input = "doc", out = "a", decision = "choice", options = "one"),

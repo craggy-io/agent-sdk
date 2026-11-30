@@ -155,8 +155,9 @@ func TestDatasetIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b[flow.FileName], `flow.dataset(id = "save_ds", over = "posts", collection = "skills"`) {
-		t.Fatalf("round trip:\n%s", b[flow.FileName])
+	script := b["steps/save_ds.star"]
+	if !strings.Contains(script, `flow.dataset(id = "save_ds", over = "posts", collection = "skills"`) || !strings.Contains(script, `, order = 1)`) {
+		t.Fatalf("round trip:\n%s", script)
 	}
 }
 

@@ -54,15 +54,15 @@ func (p Problem) Error() string {
 
 // Validate checks a bundle: it parses, names only served capabilities and
 // existing datasets, its steps are complete, their files exist, their
-// schemas compile and their models are allowed.
+// schemas compile and their models are allowed. A definition is checked
+// as pipeline.yaml and each step's script: every source a step takes
+// names an input or a step, the steps don't need each other in a cycle,
+// each script defines run(ctx), and the flow steps a script runs are
+// checked over what its step takes.
 func Validate(b Bundle, env Env) []Problem {
-	var out []Problem
-	add := func(file, step, format string, args ...any) {
-		out = append(out, Problem{File: file, Step: step, Message: fmt.Sprintf(format, args...)})
-	}
-	host := env.Host
-	if host == "" {
-		host = "this host"
+	v := &validator{b: b, env: env, host: env.Host}
+	if v.host == "" {
+		v.host = "this host"
 	}
 	forbid := make([]*regexp.Regexp, len(env.Forbid))
 	for i, ns := range env.Forbid {
@@ -70,7 +70,7 @@ func Validate(b Bundle, env Env) []Problem {
 	}
 	for _, p := range b.Paths() {
 		if err := CheckPath(p); err != nil {
-			add(p, "", "%v", err)
+			v.add(p, "", "%v", err)
 		}
 		if !strings.HasSuffix(p, ".star") {
 			continue
@@ -78,251 +78,392 @@ func Validate(b Bundle, env Env) []Problem {
 		code := stripComments(b[p])
 		for i, re := range forbid {
 			if re.MatchString(code) {
-				add(p, "", "a pipeline can't call %s* capabilities here", env.Forbid[i])
+				v.add(p, "", "a pipeline can't call %s* capabilities here", env.Forbid[i])
 			}
 		}
 	}
+	if b.IsDefinition() {
+		v.definition()
+		return v.out
+	}
 	src, ok := b[FileName]
 	if !ok {
-		add(FileName, "", "missing")
-		return out
+		v.add(DefinitionFile, "", "missing")
+		return v.out
 	}
 	h, err := ReadHeader([]byte(src))
 	if err != nil {
-		add(FileName, "", "%v", err)
-		return out
+		v.add(FileName, "", "%v", err)
+		return v.out
 	}
+	v.header(FileName, h)
+	fl, err := ReadFlow([]byte(src))
+	if err != nil {
+		v.add(FileName, "", "%v", err)
+		return v.out
+	}
+	if !fl.HasSteps() {
+		return v.out // a hand-written run(): one Code step, checked when it runs
+	}
+	fnOK := func(r Ref) bool { return fl.Functions[string(r)] != "" }
+	v.steps(FileName, h, fl.Steps, map[string]bool{}, false, fnOK, "fn must name a function defined in pipeline.star")
+	v.datasets(FileName, fl.Steps)
+	return v.out
+}
+
+type validator struct {
+	b        Bundle
+	env      Env
+	host     string
+	out      []Problem
+	required map[string]bool
+	ids      map[string]bool
+}
+
+func (v *validator) add(file, step, format string, args ...any) {
+	v.out = append(v.out, Problem{File: file, Step: step, Message: fmt.Sprintf(format, args...)})
+}
+
+func (v *validator) header(file string, h Header) {
 	if strings.TrimSpace(h.Title) == "" {
-		add(FileName, "", "pipeline() needs a title")
+		v.add(file, "", "the pipeline needs a title")
 	}
-	required := map[string]bool{}
+	v.required = map[string]bool{}
 	for _, r := range h.Requires {
-		required[r] = true
-		if env.Served != nil && !env.Served(r) {
-			add(FileName, "", "requires %s, which %s doesn't offer", r, host)
+		v.required[r] = true
+		if v.env.Served != nil && !v.env.Served(r) {
+			v.add(file, "", "requires %s, which %s doesn't offer", r, v.host)
 		}
 	}
 	for _, name := range h.InputOrder {
 		in := h.Inputs[name]
 		if in.IsValue() {
-			if !env.Values {
-				add(FileName, "", "input %s is a value (flow.param), which %s doesn't give a run", name, host)
+			if !v.env.Values {
+				v.add(file, "", "input %s is a value (flow.param), which %s doesn't give a run", name, v.host)
 			}
 			continue
 		}
-		if env.Dataset != nil && !env.Dataset(in.Dataset) {
-			add(FileName, "", "input %s reads %s, which craggy-data doesn't have", name, in.Dataset)
+		if v.env.Dataset != nil && !v.env.Dataset(in.Dataset) {
+			v.add(file, "", "input %s reads %s, which craggy-data doesn't have", name, in.Dataset)
 		}
 	}
-	fl, err := ReadFlow([]byte(src))
+}
+
+// definition checks pipeline.yaml and the steps' scripts.
+func (v *validator) definition() {
+	if _, both := v.b[FileName]; both {
+		v.add(FileName, "", "a pipeline written as %s has no %s: remove it", DefinitionFile, FileName)
+	}
+	d, err := v.b.Definition()
 	if err != nil {
-		add(FileName, "", "%v", err)
-		return out
+		v.add(DefinitionFile, "", "%v", err)
+		return
 	}
-	if !fl.HasSteps() {
-		return out // a hand-written run(): one Code step, checked when it runs
-	}
-	vars := map[string]bool{}
+	h := d.Header()
+	v.header(DefinitionFile, h)
 	ids := map[string]bool{}
-	var check func(steps []*Step, vars map[string]bool, inLoop bool)
-	check = func(steps []*Step, vars map[string]bool, inLoop bool) {
-		for _, s := range steps {
-			id := s.ID()
-			if ids[id] {
-				add(FileName, id, "another step has this id")
+	for _, s := range d.Steps {
+		if !stepIDPattern.MatchString(s.ID) || s.ID == "input" {
+			v.add(DefinitionFile, s.ID, "a step id is a letter or _ then letters, digits, _ or -, and not \"input\"")
+		}
+		if ids[s.ID] {
+			v.add(DefinitionFile, s.ID, "another step has this id")
+		}
+		ids[s.ID] = true
+	}
+	wired := true
+	for _, s := range d.Steps {
+		for _, name := range orderOf(s.InputOrder, s.Inputs) {
+			if !nameRE.MatchString(name) {
+				v.add(DefinitionFile, s.ID, "%q can't name what a step takes: a letter or _ then letters, digits or _", name)
 			}
-			ids[id] = true
-			k, _ := KindOf(s.Kind)
-			for _, p := range k.Params {
-				v, has := s.Get(p.Name)
-				if p.Required && !has {
-					add(FileName, id, "needs %s", strings.ToLower(p.Label))
-					continue
+			src, err := ReadSource(s.Inputs[name])
+			switch {
+			case err != nil:
+				v.add(DefinitionFile, s.ID, "%s: %v", name, err)
+				wired = false
+			case src.Input != "":
+				if _, ok := h.Inputs[src.Input]; !ok {
+					v.add(DefinitionFile, s.ID, "takes %s from input %s, which the pipeline doesn't declare", name, src.Input)
 				}
-				if !has {
-					continue
+			case src.Step == s.ID:
+				v.add(DefinitionFile, s.ID, "takes %s from its own output", name)
+				wired = false
+			case !ids[src.Step]:
+				v.add(DefinitionFile, s.ID, "takes %s from %s, which isn't a step", name, src.Step)
+				wired = false
+			}
+		}
+		for _, a := range s.After {
+			if !ids[a] || a == s.ID {
+				v.add(DefinitionFile, s.ID, "runs after %s, which isn't another step", a)
+				wired = false
+			}
+		}
+	}
+	if wired {
+		if _, err := d.Order(); err != nil {
+			v.add(DefinitionFile, "", "%v", err)
+		}
+	}
+	var flowSteps []*Step
+	for _, s := range d.Steps {
+		if s.Script == "" {
+			v.add(DefinitionFile, s.ID, "needs a script")
+			continue
+		}
+		if err := checkScriptPath(s.Script); err != nil {
+			v.add(DefinitionFile, s.ID, "%v", err)
+			continue
+		}
+		text, ok := v.b[s.Script]
+		if !ok {
+			if !v.env.SourceOnly {
+				v.add(DefinitionFile, s.ID, "its script %s doesn't exist", s.Script)
+			}
+			continue
+		}
+		hasRun, names, err := scriptNames(s.Script, text)
+		if err != nil {
+			v.add(s.Script, s.ID, "%v", err)
+			continue
+		}
+		if !hasRun {
+			v.add(s.Script, s.ID, "a step's script defines run(ctx), which does its work and returns its output")
+		}
+		for _, c := range ScriptCalls(s.Script, text) {
+			if !v.required[c] {
+				v.add(s.Script, s.ID, "calls %s: add it to requires", c)
+				v.required[c] = true
+			}
+		}
+		fs, ok := ScriptStep(s.Script, text)
+		if !ok {
+			continue
+		}
+		taken := map[string]bool{}
+		for name := range s.Inputs {
+			taken[name] = true
+		}
+		fnOK := func(r Ref) bool { return names[string(r)] }
+		v.steps(s.Script, h, []*Step{fs}, taken, false, fnOK, "fn must name a function the script defines or loads")
+		flowSteps = append(flowSteps, fs)
+	}
+	v.datasets(DefinitionFile, flowSteps)
+}
+
+// steps checks flow steps in file over the variables vars: a legacy
+// pipeline.star's STEPS, or the flow step a step's script runs over what
+// that step takes.
+func (v *validator) steps(file string, h Header, steps []*Step, vars map[string]bool, inLoop bool, fnOK func(Ref) bool, fnMsg string) {
+	if v.ids == nil {
+		v.ids = map[string]bool{}
+	}
+	legacy := file == FileName
+	b, env, add := v.b, v.env, v.add
+	for _, s := range steps {
+		id := s.ID()
+		if v.ids[id] && legacy {
+			add(file, id, "another step has this id")
+		}
+		v.ids[id] = true
+		k, _ := KindOf(s.Kind)
+		for _, p := range k.Params {
+			val, has := s.Get(p.Name)
+			if p.Required && !has {
+				add(file, id, "needs %s", strings.ToLower(p.Label))
+				continue
+			}
+			if !has {
+				continue
+			}
+			str, _ := val.(string)
+			switch p.Type {
+			case "var":
+				if p.Name == "out" || str == "" {
+					break
 				}
-				str, _ := v.(string)
-				switch p.Type {
-				case "var":
-					if p.Name == "out" || str == "" {
-						break
+				root, _, _ := strings.Cut(str, ".")
+				if !vars[root] {
+					if legacy {
+						add(file, id, "reads %s, which no earlier step makes", str)
+					} else {
+						add(file, id, "reads %s, which its step doesn't take", str)
 					}
-					root, _, _ := strings.Cut(str, ".")
-					if !vars[root] {
-						add(FileName, id, "reads %s, which no earlier step makes", str)
+				}
+			case "file":
+				if str == "" || env.SourceOnly {
+					break
+				}
+				text, ok := b[str]
+				if !ok {
+					add(file, id, "%s doesn't exist", str)
+					break
+				}
+				if p.Name == "schema_file" {
+					var header struct {
+						Type        string
+						Collections []struct{ Name, Key string }
 					}
-				case "file":
-					if str == "" || env.SourceOnly {
-						break
-					}
-					text, ok := b[str]
-					if !ok {
-						add(FileName, id, "%s doesn't exist", str)
-						break
-					}
-					if p.Name == "schema_file" {
-						var header struct {
-							Type        string
-							Collections []struct{ Name, Key string }
-						}
-						if err := json.Unmarshal([]byte(text), &header); err != nil {
-							add(str, id, "invalid content schema: %v", err)
-						} else {
-							found := 0
-							for _, c := range header.Collections {
-								if c.Name == s.String("collection") {
-									found++
-									if c.Key == "" || (s.String("key") != "" && s.String("key") != c.Key) {
-										add(str, id, "collection key differs from its schema")
-									}
+					if err := json.Unmarshal([]byte(text), &header); err != nil {
+						add(str, id, "invalid content schema: %v", err)
+					} else {
+						found := 0
+						for _, c := range header.Collections {
+							if c.Name == s.String("collection") {
+								found++
+								if c.Key == "" || (s.String("key") != "" && s.String("key") != c.Key) {
+									add(str, id, "collection key differs from its schema")
 								}
 							}
-							if found != 1 || !datasetTypeRef.MatchString(header.Type) || (s.String("type") != "" && s.String("type") != header.Type) {
-								add(str, id, "dataset type or collection differs from its schema")
-							}
 						}
-					}
-					if p.Name == "schema" {
-						if err := compileSchema(text); err != nil {
-							add(str, id, "the schema doesn't compile: %v", err)
-						}
-					}
-				case "model":
-					if env.Model != nil {
-						if _, ok := env.Model(str); !ok {
-							add(FileName, id, "model %s isn't offered", str)
-						}
-					}
-				case "op":
-					if !contains(Ops, str) {
-						add(FileName, id, "unknown test %q", str)
-					}
-				case "choice":
-					if !contains(p.Options, str) {
-						add(FileName, id, "%s is %q; it must be one of %s", p.Name, str, strings.Join(p.Options, ", "))
-					}
-				case "fn":
-					if r, ok := v.(Ref); !ok || fl.Functions[string(r)] == "" {
-						add(FileName, id, "fn must name a function defined in pipeline.star")
-					}
-				case "capability":
-					if err := CheckRef(str); err != nil {
-						add(FileName, id, "%v", err)
-					}
-				case "agent":
-					if str == "" {
-						break
-					}
-					if env.Agent == nil {
-						add(FileName, id, "%s runs only agents made for the step, not installed ones", host)
-					} else if !env.Agent(str) {
-						add(FileName, id, "no installed agent %s", str)
-					}
-				case "workflow":
-					if env.Workflow != nil && !env.Workflow(str) {
-						add(FileName, id, "no installed workflow %s", str)
-					}
-				case "binds":
-					binds, ok := v.(map[string]any)
-					if !ok {
-						add(FileName, id, "bind must be a dict of argument names to variables")
-						break
-					}
-					for _, name := range sortedKeys(binds) {
-						ref, _ := binds[name].(string)
-						root, _, _ := strings.Cut(ref, ".")
-						if ref == "" || !vars[root] {
-							add(FileName, id, "binds %s to %q, which no earlier step makes", name, ref)
+						if found != 1 || !datasetTypeRef.MatchString(header.Type) || (s.String("type") != "" && s.String("type") != header.Type) {
+							add(str, id, "dataset type or collection differs from its schema")
 						}
 					}
 				}
-			}
-			if s.Kind == "read" {
-				if _, ok := h.Inputs[s.String("input")]; !ok {
-					add(FileName, id, "no input named %s", s.String("input"))
-				}
-			}
-			if s.Kind == "decide" {
-				for _, msg := range decideProblems(s) {
-					add(FileName, id, "%s", msg)
-				}
-			}
-			if s.Kind == Dataset {
-				if inLoop {
-					add(FileName, id, "save as dataset outside a For each: one collection for the run, over the gathered items")
-				}
-				for _, msg := range datasetProblems(s) {
-					add(FileName, id, "%s", msg)
-				}
-			}
-			if s.Kind == "ask" && env.Model != nil {
-				if limit, ok := env.Model(s.String("model")); ok {
-					if n, _ := s.Get("max_tokens"); n != nil {
-						if mt, _ := n.(int64); mt > int64(limit) {
-							add(FileName, id, "max_tokens %d is over %s's cap of %d", mt, s.String("model"), limit)
-						}
+				if p.Name == "schema" {
+					if err := compileSchema(text); err != nil {
+						add(str, id, "the schema doesn't compile: %v", err)
 					}
 				}
-			}
-			if c := s.Calls(); c != "" && CheckRef(c) == nil && !required[c] {
-				add(FileName, id, "%s steps call %s: add it to requires", k.Label, c)
-			}
-			if s.Kind == Call {
-				if args, ok := s.Get("args"); ok && args != nil {
-					if _, isDict := args.(map[string]any); !isDict {
-						add(FileName, id, "args must be a dict of argument names to values")
+			case "model":
+				if env.Model != nil {
+					if _, ok := env.Model(str); !ok {
+						add(file, id, "model %s isn't offered", str)
 					}
 				}
-			}
-			if s.Kind == "for_each" {
-				child := make(map[string]bool, len(vars)+1)
-				for name := range vars {
-					child[name] = true
+			case "op":
+				if !contains(Ops, str) {
+					add(file, id, "unknown test %q", str)
 				}
-				child[s.String("item")] = true
-				check(s.Steps(), child, true)
-				var outputs func([]*Step)
-				outputs = func(steps []*Step) {
-					for _, step := range steps {
-						if step.Kind == "for_each" {
-							outputs(step.Steps())
-						} else if name := step.Output(); name != "" {
-							vars[name] = true
-						}
+			case "choice":
+				if !contains(p.Options, str) {
+					add(file, id, "%s is %q; it must be one of %s", p.Name, str, strings.Join(p.Options, ", "))
+				}
+			case "fn":
+				if r, ok := val.(Ref); !ok || !fnOK(r) {
+					add(file, id, "%s", fnMsg)
+				}
+			case "capability":
+				if err := CheckRef(str); err != nil {
+					add(file, id, "%v", err)
+				}
+			case "agent":
+				if str == "" {
+					break
+				}
+				if env.Agent == nil {
+					add(file, id, "%s runs only agents made for the step, not installed ones", v.host)
+				} else if !env.Agent(str) {
+					add(file, id, "no installed agent %s", str)
+				}
+			case "workflow":
+				if env.Workflow != nil && !env.Workflow(str) {
+					add(file, id, "no installed workflow %s", str)
+				}
+			case "binds":
+				binds, ok := val.(map[string]any)
+				if !ok {
+					add(file, id, "bind must be a dict of argument names to variables")
+					break
+				}
+				for _, name := range sortedKeys(binds) {
+					ref, _ := binds[name].(string)
+					root, _, _ := strings.Cut(ref, ".")
+					if ref == "" || !vars[root] {
+						add(file, id, "binds %s to %q, which no earlier step makes", name, ref)
 					}
 				}
-				outputs(s.Steps())
-			}
-			if o := s.Output(); o != "" {
-				vars[o] = true
 			}
 		}
+		if s.Kind == "read" {
+			if _, ok := h.Inputs[s.String("input")]; !ok {
+				add(file, id, "no input named %s", s.String("input"))
+			} else if !legacy && !vars[s.String("input")] {
+				add(file, id, "reads input %s, which its step doesn't take", s.String("input"))
+			}
+		}
+		if s.Kind == "decide" {
+			for _, msg := range decideProblems(s) {
+				add(file, id, "%s", msg)
+			}
+		}
+		if s.Kind == Dataset {
+			if inLoop {
+				add(file, id, "save as dataset outside a For each: one collection for the run, over the gathered items")
+			}
+			for _, msg := range datasetProblems(s) {
+				add(file, id, "%s", msg)
+			}
+		}
+		if s.Kind == "ask" && env.Model != nil {
+			if limit, ok := env.Model(s.String("model")); ok {
+				if n, _ := s.Get("max_tokens"); n != nil {
+					if mt, _ := n.(int64); mt > int64(limit) {
+						add(file, id, "max_tokens %d is over %s's cap of %d", mt, s.String("model"), limit)
+					}
+				}
+			}
+		}
+		if c := s.Calls(); legacy && c != "" && CheckRef(c) == nil && !v.required[c] {
+			add(file, id, "%s steps call %s: add it to requires", k.Label, c)
+		}
+		if s.Kind == Call {
+			if args, ok := s.Get("args"); ok && args != nil {
+				if _, isDict := args.(map[string]any); !isDict {
+					add(file, id, "args must be a dict of argument names to values")
+				}
+			}
+		}
+		if s.Kind == "for_each" {
+			child := make(map[string]bool, len(vars)+1)
+			for name := range vars {
+				child[name] = true
+			}
+			child[s.String("item")] = true
+			v.steps(file, h, s.Steps(), child, true, fnOK, fnMsg)
+			for _, name := range loopOutputs(s.Steps()) {
+				vars[name] = true
+			}
+		}
+		if o := s.Output(); o != "" {
+			vars[o] = true
+		}
 	}
-	check(fl.Steps, vars, false)
+}
+
+// datasets checks that the dataset steps save each collection once, under
+// one type with one title.
+func (v *validator) datasets(file string, steps []*Step) {
 	seenColl := map[string]string{}
 	dsType, dsTitle := "", ""
-	for _, s := range DatasetSteps(fl) {
+	var all []*Step
+	Walk(steps, func(s *Step, _ *Step) {
+		if s.Kind == Dataset {
+			all = append(all, s)
+		}
+	})
+	for _, s := range all {
 		if other, dup := seenColl[s.String("collection")]; dup {
-			add(FileName, s.ID(), "collection %q is also saved by step %s", s.String("collection"), other)
+			v.add(file, s.ID(), "collection %q is also saved by step %s", s.String("collection"), other)
 		}
 		seenColl[s.String("collection")] = s.ID()
 		if t := s.String("type"); t != "" {
 			if dsType == "" {
 				dsType = t
 			} else if t != dsType {
-				add(FileName, s.ID(), "type %q, but another dataset step names %q: one dataset has one type", t, dsType)
+				v.add(file, s.ID(), "type %q, but another dataset step names %q: one dataset has one type", t, dsType)
 			}
 		}
 		if title := s.String("type_title"); title != "" {
 			if dsTitle == "" {
 				dsTitle = title
 			} else if title != dsTitle {
-				add(FileName, s.ID(), "type title %q, but another dataset step titles the type %q: one dataset type has one title", title, dsTitle)
+				v.add(file, s.ID(), "type title %q, but another dataset step titles the type %q: one dataset type has one title", title, dsTitle)
 			}
 		}
 	}
-	return out
 }
 
 func compileSchema(text string) error {

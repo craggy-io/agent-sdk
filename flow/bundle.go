@@ -1,7 +1,11 @@
-// Package flow is what a pipeline is: a bundle of files with one
-// pipeline.star, read as a header (title, inputs, requires) and a flow of
-// steps that the Starlark library Lib runs, each over one capability. It
-// reads, edits, checks and describes flows; hosts run them (docs/flow.md).
+// Package flow is what a pipeline is: a bundle of files whose
+// pipeline.yaml declares a header (title, inputs, requires) and the steps,
+// their order and how each step's output feeds later ones, with a
+// Starlark script per step that does that step's work. Lib runs the steps
+// as declared. A legacy pipeline.star (one program) is still run as it was
+// written, and Translate turns it into a definition. The package reads,
+// edits, checks, translates and describes pipelines; hosts run them
+// (docs/flow.md).
 package flow
 
 import (
@@ -20,7 +24,8 @@ import (
 	"github.com/craggy-io/script-services/dialect"
 )
 
-// FileName is the pipeline's program.
+// FileName is the name a host runs Program as, and a legacy pipeline's
+// whole program.
 const FileName = "pipeline.star"
 
 // Module is what a pipeline loads Lib as.
@@ -29,8 +34,9 @@ const Module = "@craggy/flow.star"
 // InputsFile holds a test run's inputs: {"<input>": [rows...]}.
 const InputsFile = "testdata/inputs.json"
 
-// Bundle is a pipeline's files, by path: pipeline.star, prompts/*.md,
-// schemas/*.json, lib/*.star, testdata/*, bundle.yaml.
+// Bundle is a pipeline's files, by path: pipeline.yaml and steps/*.star (or
+// a legacy pipeline.star), prompts/*.md, schemas/*.json, lib/*.star,
+// testdata/*, bundle.yaml.
 type Bundle map[string]string
 
 // Limits on a bundle.
@@ -429,9 +435,4 @@ func renderInput(in Input) string {
 		s += ", limit = " + renderValue(in.Limit)
 	}
 	return s + ")"
-}
-
-// Template is a new pipeline.star: the header and an empty flow.
-func Template(h Header) string {
-	return "load(" + quote(Module) + ", \"flow\")\n\n" + RenderHeader(h) + "\n\nSTEPS = []\n\ndef run(ctx):\n    return flow.run(ctx, STEPS)\n"
 }

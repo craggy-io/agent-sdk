@@ -1,8 +1,15 @@
-"""The steps of a pipeline's flow, each over one capability.
+"""Running a pipeline, and the flow steps a step's script may run.
 
-A pipeline lists its steps in STEPS and runs them with flow.run(ctx, STEPS).
-Each step is a plain dict, so a host can read STEPS back as a flow and
-write it out again (agent-sdk flow, docs/flow.md). Steps read and write
+A pipeline's pipeline.yaml declares its steps; the host runs the program
+agent-sdk flow makes from it (Bundle.Program), which hands
+flow.run_pipeline the steps in order, each with its script's run and the
+sources it takes. A step's script may do its work in any Starlark, or run
+one flow step over what its step takes with flow.step(ctx, flow.<kind>(...)).
+
+A legacy pipeline.star lists flow steps in STEPS and runs them with
+flow.run(ctx, STEPS); pinned copies of one still run that way.
+Each flow step is a plain dict, so a host can read it back and write it
+out again (agent-sdk flow, docs/flow.md). Flow steps read and write
 named variables: an input's rows, an agent's output, a group. A step inside a
 For each sees the loop's item; what it outputs is gathered into a list of the
 same name once the loop ends.
@@ -632,8 +639,11 @@ def _each_frame(s, env, path, sources):
         "outputs": _loop_outputs(s["steps"]),
     }
 
-def _each(ctx, s, env):
-    """Runs nested For each steps using frames; Starlark forbids recursion."""
+def _each(ctx, s, env, own = True):
+    """Runs nested For each steps using frames; Starlark forbids recursion.
+
+    With own False the loop's own done line is left to the pipeline step
+    that runs it."""
     stack = [_each_frame(s, env, [], [])]
     while stack:
         frame = stack[-1]
@@ -653,7 +663,8 @@ def _each(ctx, s, env):
                 if id not in [inner["id"] for inner in step["steps"]]:
                     _emit({"done": id, "count": count})
             totals[step["id"]] = len(items)
-            _emit({"done": step["id"], "count": len(items)})
+            if own or len(stack) > 1:
+                _emit({"done": step["id"], "count": len(items)})
             stack.pop()
             if stack:
                 parent = stack[-1]
@@ -718,7 +729,63 @@ def _run(ctx, steps):
         _emit({"done": s["id"], "count": _count(out) if name else 1})
     return {k: _count(v) for k, v in env.items()}
 
+# --- a pipeline defined in pipeline.yaml ---
+
+def _one(ctx, s, order = 0):
+    """Runs one flow step inside a pipeline step's script, over what that
+    step takes (ctx["inputs"]). Returns what the flow step outputs; a For
+    each returns a dict of the lists it gathers, by name."""
+    env = dict(ctx["inputs"])
+    if s["kind"] == "for_each":
+        _each(ctx, s, env, own = False)
+        ctx["_count"] = len(_get(env, s["over"]))
+        return {name: env.get(name, []) for name in _loop_outputs(s["steps"])}
+    return _leaf(ctx, s, env, [], order)
+
+_INPUT = "input."
+
+def _source(ctx, outs, src):
+    """What a step input's source names: a pipeline input, or an earlier
+    step's output or a field of it."""
+    if src.startswith(_INPUT):
+        name = src[len(_INPUT):]
+        if name not in ctx["inputs"]:
+            fail("a step takes %r, which isn't an input of this pipeline" % src)
+        return ctx["inputs"][name]
+    parts = src.split(".")
+    if parts[0] not in outs:
+        fail("a step takes %r, which no earlier step made" % src)
+    v = outs[parts[0]]
+    for p in parts[1:]:
+        if type(v) != "dict" or p not in v:
+            fail("%r has no field %r" % (src, p))
+        v = v[p]
+    return v
+
+def _run_pipeline(ctx, plan, scripts):
+    """Runs the steps of pipeline.yaml in the order given, each step's
+    script with what it takes, and keeps each output for the steps after.
+    Returns how many items each step made."""
+    outs = {}
+    for s in plan:
+        _emit({"step": s["id"]})
+        given = {}
+        for pair in s["inputs"]:
+            given[pair[0]] = _source(ctx, outs, pair[1])
+        sctx = dict(ctx)
+        sctx["inputs"] = given
+        sctx["step"] = s["id"]
+        out = scripts[s["id"]](sctx)
+        outs[s["id"]] = out
+        count = sctx.get("_count")
+        if count == None:
+            count = 1 if out == None else _count(out)
+        _emit({"done": s["id"], "count": count})
+    return {k: _count(v) for k, v in outs.items() if v != None}
+
 flow = struct(
+    step = _one,
+    run_pipeline = _run_pipeline,
     input = _input,
     param = _param,
     read = _read,

@@ -1,31 +1,158 @@
 # flow
 
-A pipeline is a bundle of files with one `pipeline.star`: a `pipeline()`
-header (title, inputs, the capabilities it requires) and a `STEPS` list,
-run by `run(ctx)` through the Starlark library `@craggy/flow.star`. Each
-step is a `flow.<kind>(...)` call over one capability. Craggy Studio edits
-and runs pipelines in the cloud; the harness runs the same folders in its
-core and edits them with `core.pipelines.*`.
+A pipeline is a bundle of files. Its `pipeline.yaml` is a control document
+that declares the pipeline: its title, its inputs, the capabilities it
+requires, and its steps, with their order and how each step's output feeds
+later steps. Each step names a Starlark script that does that step's work.
+Craggy Studio edits and runs pipelines in the cloud; the harness runs the
+same folders in its core and edits them with `core.pipelines.*`.
 
-`flow` reads, edits, checks and describes pipelines. It runs nothing: a
-host runs `pipeline.star` its own way and gives it the built-ins the
-library needs.
-
-```go
-b, _ := flow.ReadDir(dir)                        // or a Bundle from a store
-h, _ := flow.ReadHeader([]byte(b[flow.FileName]))
-fl, _ := flow.ReadFlow([]byte(b[flow.FileName])) // fl.Steps, fl.Functions
-b, summary, _ := flow.Apply(b, ops)               // add, edit, move, remove, file, input, title
-problems := flow.Validate(b, flow.Env{Host: "Craggy Studio", Served: served, Forbid: []string{"studio."}})
+```yaml
+title: Evidence review
+inputs:
+  component: {type: text, label: Component, default: HTTP parser}
+requires: [core.packs.write@1]
+steps:
+  - id: collect
+    title: Collect evidence
+    script: steps/collect.star
+    inputs:
+      component: input.component
+  - id: summarize
+    title: Summarize evidence
+    script: steps/summarize.star
+    inputs:
+      evidence: collect          # the collect step's whole output
 ```
 
-## The format
+```python
+# steps/summarize.star
+def run(ctx):
+    notes = ctx["inputs"]["evidence"]["notes"]
+    text = "; ".join(notes)
+    call("core.packs.write@1", path = "summary.txt", text = text)
+    return text                  # this step's output
+```
 
-- `STEPS` holds only constant `flow.<kind>(...)` calls with keyword
-  arguments, so it reads back as steps and writes out canonically:
-  `Flow.Source` replaces only the list and keeps the rest of the file byte
-  for byte. A function a step can't express is a Code step (`fn = name`).
-  A file with no `STEPS` is a hand-written `run()`.
+`flow` reads, edits, checks, translates and describes pipelines. It runs
+nothing: a host runs the program `Bundle.Program` makes and gives it the
+built-ins the library needs.
+
+```go
+b, _ := flow.ReadDir(dir)                 // or a Bundle from a store
+d, _ := b.Definition()                    // d.Steps, d.Inputs, d.Requires
+h, _ := b.Header()                        // title, inputs, requires
+src, _ := b.Program()                     // what the host runs as pipeline.star
+b, summary, _ := flow.Apply(b, ops)       // add, edit, move, remove, file, input, title
+problems := flow.Validate(b, flow.Env{Host: "Craggy Studio", Served: served, Forbid: []string{"studio."}})
+t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and a script per step
+```
+
+## The definition
+
+- `pipeline.yaml` takes `title`, `description`, `inputs`, `requires` and
+  `steps`, and nothing else: a misspelt field is an error, never dropped.
+  `ReadDefinition` reads it; `Definition.Render` writes it canonically,
+  inputs and step inputs in the order they were declared.
+- An input is a dataset's rows (`{dataset, key, where, recipe, params,
+  limit}`) or one value the run is given (`{type, label, default}`, a type
+  from `ValueTypes`).
+- A step is `{id, title, script, inputs, after}`. `inputs` names what its
+  script reads from `ctx["inputs"]`, each with a source: `input.<name>` for
+  a pipeline input, `<step>` for a step's whole output, `<step>.<field>...`
+  for a field of it. `after` lists steps it runs after without taking
+  their output.
+- `Definition.Order` is the run's order: each step after what it takes and
+  what it names in `after`, otherwise in the order listed. A step that
+  needs one that doesn't exist, or steps that need each other in a cycle,
+  are errors.
+- The control language's words, where they mean the same thing: a step
+  has an `id`, a `title` and an `after`. A pipeline step has no `when`,
+  `gates` or `forEach`: a pipeline never waits on a person, and a person's
+  approval is a gate on the plan step or station that carries it.
+
+## A step's script
+
+- A script defines `run(ctx)`. `ctx["inputs"]` holds what its step takes,
+  `ctx["files"]` the bundle's files (not `testdata/`), `ctx["mode"]` the
+  run's mode and `ctx["step"]` its id. What `run` returns is the step's
+  output, which later steps take by the step's id. It calls capabilities
+  with `call(ref, **args)` over what the pipeline requires.
+- A script may do its work with one flow step of the library:
+  `return flow.step(ctx, flow.<kind>(...))` runs that step over what its
+  step takes, the variables it reads being the names in `inputs`. A For
+  each returns a dict of the lists it gathers, by name. `ScriptStep`
+  reads such a script's flow step and `SetScriptStep` writes one back,
+  keeping the rest of the script byte for byte; an editor shows its
+  arguments as a form. Any other script is Starlark its author changes.
+- `ScriptCalls` are the capabilities a script names: each
+  `call("<ref>", ...)` with a constant ref and what its flow steps call.
+
+## The program a host runs
+
+`Bundle.Program` makes, from `pipeline.yaml`, the Starlark a host runs as
+`pipeline.star`: it loads each step's script and calls
+`flow.run_pipeline(ctx, PLAN, scripts)` with the steps in `Order`. The
+runner gives each script what its step takes, keeps each output for the
+steps after, prints a `flow:` line as each step starts and is done, and
+returns how many items each step made. The program is never stored or
+edited: change the definition or a script.
+
+## Edits
+
+`Apply` takes ops and returns the bundle changed, and a summary. An op
+changes `pipeline.yaml` or one file: reordering or rewiring steps changes
+the definition alone, and changing how a step works changes its script
+alone.
+
+- `add` with `def` adds a step and, when its script doesn't exist yet,
+  writes one from `StepTemplate`. `add` with `step` (a flow step as JSON)
+  adds a step whose script runs that flow step, wired to the steps that
+  make the variables it reads and to the inputs it reads; with `parent`
+  it goes inside the For each a step's script runs.
+- `edit` sets a step's `id` (every step that takes it or runs after it
+  follows), `title`, `script` (moved to the new path), `inputs` or
+  `after`. Any other field is an argument of the flow step its script
+  runs; an `edit` naming a flow step inside a script's For each changes
+  that one, and `remove` takes one out.
+- `move` puts a step after another in the list; `remove` takes it out,
+  with its script unless another step runs it.
+- `file` writes or removes a file. Writing `pipeline.yaml` is source
+  editing: it must read as a definition, and it is kept as written.
+- `input` and `title` change the header.
+- After an op, what the scripts call joins `requires`; nothing is removed.
+
+## Legacy pipelines and translation
+
+A bundle without `pipeline.yaml` is a legacy `pipeline.star`: a
+`pipeline()` header, a `STEPS` list of flow steps and `run(ctx)` calling
+`flow.run(ctx, STEPS)`. `Program` returns it as it was written, so a pinned
+version, a published release and a run that resumes replay the program they
+began with. `ReadHeader`, `ReadFlow` and `Flow.Source` still read it.
+
+`Translate` turns one into a definition: a step per top-level flow step,
+each script running that flow step through `flow.step`, each step taking
+the variables it read from the step that last made them, a For each's
+gathered variables as `<loop>.<name>`. A Code step's function moves, with
+the rest of what `pipeline.star` defined, to `lib/code.star`, and its step
+takes every variable before it, as the function was handed them. The
+translation makes the same calls and prints the same progress as the
+original: the package's tests run every pipeline they run both ways.
+
+It refuses, and returns the original unchanged with the reason, a
+pipeline it can't translate faithfully: a hand-written `run()` with no
+`STEPS`, a `run()` that does more than `flow.run(ctx, STEPS)`, `STEPS`
+used anywhere else, a Code step whose function changes the variables
+it is handed, a step id a definition can't hold, or a step that reads an
+input and a variable of the same name. Such a pipeline still runs as
+written and can't be edited as steps. `Apply` on a legacy bundle
+translates it first, so the first edit leaves a definition.
+
+## Flow steps
+
+- A flow step is a constant `flow.<kind>(...)` call with keyword
+  arguments, so it reads back and writes out canonically. A Code step
+  (`fn = name`) calls a function its script defines or loads.
 - `Kinds` are the step kinds with their parameters, in `flow.star`'s
   order: read, for_each, agent, workflow, ask, decide, embed, keep_if,
   group, sort, save, export, dataset, call, code. `Step.Calls` is the capability a step calls, `Step.Reads`
@@ -74,19 +201,17 @@ problems := flow.Validate(b, flow.Env{Host: "Craggy Studio", Served: served, For
   installed agent with its own tools (`studio.agent` gets `agent` in its
   input). `workflow` runs an installed workflow on an earlier step's
   output.
-- Edits keep `requires` whole: `Apply` adds each capability the steps
-  call (`Needs`), never removes one.
 - Steps travel as JSON: `{"kind": ..., <args in order>}`, a Code step's
   function as `{"$ref": name}`; an argument equal to its default is left out.
 
 ## Hosts
 
-A host gives a run:
+A host runs `Bundle.Program` as `pipeline.star` and gives the run:
 
 - the built-ins `call(ref, **args)` (over the capabilities the pipeline
   requires), `struct`, `json` and a `pipeline` that does nothing;
 - `Bundle.Modules()` to load (`Lib` as `@craggy/flow.star`, and the
-  bundle's own `.star` files);
+  bundle's own `.star` files, each step's script among them);
 - `ctx = {"inputs": {...}, "files": Bundle.Flow(), "mode": ...}`, with the
   inputs read once before the run, each row marked by `Keyed`, and the
   value inputs from `Values` (what the run was given, else defaults).

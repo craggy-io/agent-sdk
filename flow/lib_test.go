@@ -23,9 +23,38 @@ type called struct {
 }
 
 // run runs a bundle's run(ctx) over Lib with a call built-in that answers
-// with answer, and returns what it called and printed.
+// with answer, and returns what it called and printed. A legacy bundle is
+// also translated (flow.Translate) and run again, and the translation must
+// make the same calls and print the same progress: the migration is held
+// to every pipeline these tests run.
 func run(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value) {
 	t.Helper()
+	calls, events, out := runOnce(t, b, inputs, answer)
+	if !b.IsDefinition() {
+		tr := flow.Translate(b)
+		if !tr.Translated {
+			t.Fatalf("not translated: %s", tr.Reason)
+		}
+		if probs := flow.Validate(tr.Bundle, flow.Env{Values: true}); len(probs) > 0 && len(flow.Validate(b, flow.Env{Values: true})) == 0 {
+			t.Fatalf("the translation has problems the original hasn't: %v", probs)
+		}
+		tcalls, tevents, _ := runOnce(t, tr.Bundle, inputs, answer)
+		if !reflect.DeepEqual(calls, tcalls) {
+			t.Fatalf("the translation calls %+v, not %+v", tcalls, calls)
+		}
+		if !reflect.DeepEqual(events, tevents) {
+			t.Fatalf("the translation prints %+v, not %+v", tevents, events)
+		}
+	}
+	return calls, events, out
+}
+
+func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value) {
+	t.Helper()
+	program, err := b.Program()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var calls []called
 	var events []flow.Event
 	call := starlark.NewBuiltin("call", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -70,7 +99,7 @@ func run(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]ca
 		loaded[module] = g
 		return g, err
 	}
-	g, err := starlark.ExecFileOptions(dialect.FileOptions, thread, flow.FileName, b[flow.FileName], pre)
+	g, err := starlark.ExecFileOptions(dialect.FileOptions, thread, flow.FileName, program, pre)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,11 +126,12 @@ func run(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]ca
 }
 
 // A call step calls the capability it names with its fixed arguments and
-// those it binds to earlier steps, once per item inside a For each, and
-// Needs adds that capability to requires.
+// those it binds to earlier steps, once per item inside a For each. Added
+// to a definition by kind, each flow step is a step whose script runs it,
+// wired to the steps that make what it reads, and what the scripts call
+// joins requires.
 func TestACallStepCallsAnyCapability(t *testing.T) {
-	src := flow.Template(flow.Header{Title: "Notes", Inputs: map[string]flow.Input{"posts": {Dataset: "project-zero/posts", Key: "url"}}, InputOrder: []string{"posts"}})
-	b := flow.Bundle{flow.FileName: src}
+	b := flow.NewDefinition(flow.Header{Title: "Notes", Inputs: map[string]flow.Input{"posts": {Dataset: "project-zero/posts", Key: "url"}}, InputOrder: []string{"posts"}})
 	var each, read, fetch, keep flow.Step
 	for raw, s := range map[string]*flow.Step{
 		`{"kind":"read","id":"posts","input":"posts"}`:                                                                            &read,
@@ -122,18 +152,25 @@ func TestACallStepCallsAnyCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(summary, "Added posts, added each, added fetch") {
+	if !strings.HasPrefix(summary, "Added posts, added each, added fetch in steps/each.star") {
 		t.Fatalf("summary = %q", summary)
 	}
-	h, err := flow.ReadHeader([]byte(b[flow.FileName]))
+	d, err := b.Definition()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(h.Requires, []string{"artifacts.get@1"}) {
-		t.Fatalf("requires = %v", h.Requires)
+	if !reflect.DeepEqual(d.Requires, []string{"artifacts.get@1"}) {
+		t.Fatalf("requires = %v", d.Requires)
 	}
-	if want := `flow.call(id = "fetch", capability = "artifacts.get@1", args = {"kind": "note"}, bind = {"id": "post.url"}, out = "doc")`; !strings.Contains(b[flow.FileName], want) {
-		t.Fatalf("no %s in:\n%s", want, b[flow.FileName])
+	wiring := map[string]map[string]string{}
+	for _, s := range d.Steps {
+		wiring[s.ID] = s.Inputs
+	}
+	if want := map[string]map[string]string{"posts": {"posts": "input.posts"}, "each": {"posts": "posts"}, "big": {"doc": "each.doc"}}; !reflect.DeepEqual(wiring, want) {
+		t.Fatalf("wiring = %v", wiring)
+	}
+	if want := `flow.call(id = "fetch", capability = "artifacts.get@1", args = {"kind": "note"}, bind = {"id": "post.url"}, out = "doc")`; !strings.Contains(b["steps/each.star"], want) {
+		t.Fatalf("no %s in: %s", want, b["steps/each.star"])
 	}
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
@@ -150,7 +187,7 @@ func TestACallStepCallsAnyCapability(t *testing.T) {
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls = %+v", calls)
 	}
-	if got := out.(*starlark.Dict); got.String() != `{"posts": 2, "doc": 1}` {
+	if got := out.(*starlark.Dict); got.String() != `{"posts": 2, "each": 1, "big": 1}` {
 		t.Fatalf("run returned %s", got)
 	}
 	var done []string
@@ -167,7 +204,7 @@ func TestACallStepCallsAnyCapability(t *testing.T) {
 // A call step that binds a variable no step makes, or names no capability,
 // is a problem.
 func TestACallStepIsChecked(t *testing.T) {
-	src := strings.Replace(flow.Template(flow.Header{Title: "Bad", Requires: []string{"artifacts.get@1"}}), "STEPS = []",
+	src := strings.Replace(legacy(flow.Header{Title: "Bad", Requires: []string{"artifacts.get@1"}}), "STEPS = []",
 		`STEPS = [
     flow.call(id = "a", capability = "not a ref", out = "x"),
     flow.call(id = "b", capability = "artifacts.get@1", bind = {"id": "nothing.id"}),

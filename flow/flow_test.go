@@ -80,75 +80,6 @@ def run(ctx):
     return flow.run(ctx, STEPS)
 `
 
-// A hand-written function shows as a Code step and survives an edit to
-// another step.
-func TestCodeStepSurvivesAnEditElsewhere(t *testing.T) {
-	b := flow.Bundle{flow.FileName: handWritten}
-	fl, err := flow.ReadFlow([]byte(handWritten))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fl.Steps[1].Kind != "code" || !strings.Contains(fl.Functions["titles"], "upper()") {
-		t.Fatalf("code step = %+v, functions = %v", fl.Steps[1], fl.Functions)
-	}
-	out, summary, err := flow.Apply(b, []flow.Op{{Op: "edit", ID: "posts", Set: map[string]json.RawMessage{"title": json.RawMessage(`"The posts"`)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := out[flow.FileName]
-	if !strings.Contains(src, "def titles(env):\n    return [p[\"title\"].upper() for p in env[\"posts\"]]\n") ||
-		!strings.Contains(src, "# A helper the flow can't express: kept as it is.") ||
-		!strings.Contains(src, `flow.code(id = "titles", fn = titles, out = "titles")`) ||
-		!strings.Contains(src, `flow.read(id = "posts", title = "The posts", input = "posts")`) {
-		t.Fatalf("edit lost something:\n%s", src)
-	}
-	if summary != "Changed the title of posts" {
-		t.Fatalf("summary = %q", summary)
-	}
-}
-
-func TestOpsAddMoveRemoveAndInputs(t *testing.T) {
-	b := references(t)["project-zero-skills"]
-	step := &flow.Step{}
-	if err := json.Unmarshal([]byte(`{"kind":"sort","id":"by_name","title":"","over":"skills","by":"slug","desc":false}`), step); err != nil {
-		t.Fatal(err)
-	}
-	text := "x"
-	out, summary, err := flow.Apply(b, []flow.Op{
-		{Op: "add", Step: step, After: "by_technique"},
-		{Op: "edit", ID: "confident", Set: map[string]json.RawMessage{"value": json.RawMessage(`0.8`)}},
-		{Op: "move", ID: "confident", Parent: "each_post"},
-		{Op: "file", Path: "prompts/extra.md", Text: &text},
-		{Op: "input", Name: "cves", Input: &flow.Input{Dataset: "nvd/cves", Key: "id"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := out[flow.FileName]
-	for _, want := range []string{
-		`    flow.sort(id = "by_name", over = "skills", by = "slug"),` + "\n",
-		`            flow.keep_if(id = "confident", title = "Keep the confident ones", over = "techniques", field = "confidence", op = ">=", value = 0.8),` + "\n            flow.agent(",
-		`"cves": flow.input("nvd/cves", key = "id")`,
-	} {
-		if !strings.Contains(src, want) {
-			t.Fatalf("missing %q in:\n%s", want, src)
-		}
-	}
-	if out["prompts/extra.md"] != "x" || b["prompts/extra.md"] != "" {
-		t.Fatal("file op wrong, or the input bundle changed")
-	}
-	if !strings.HasPrefix(summary, "Added by_name, changed the value of Keep the confident ones, moved") {
-		t.Fatalf("summary = %q", summary)
-	}
-	out, _, err = flow.Apply(out, []flow.Op{{Op: "remove", ID: "by_name"}, {Op: "move", ID: "confident", Parent: "each_post", After: "find"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out[flow.FileName], "by_name") {
-		t.Fatal("remove left the step")
-	}
-}
-
 func env() flow.Env {
 	served := map[string]bool{"core.models.complete@1": true, "core.workflows.run@1": true, "core.packs.write@1": true, "core.models.embed@1": true}
 	return flow.Env{
@@ -236,4 +167,10 @@ func TestDigestIsContentAddressed(t *testing.T) {
 	if b.Digest() == c.Digest() {
 		t.Fatal("a changed file kept the digest")
 	}
+}
+
+// legacy is a pipeline.star with an empty STEPS, as pipelines were written
+// before pipeline.yaml.
+func legacy(h flow.Header) string {
+	return "load(\"@craggy/flow.star\", \"flow\")\n\n" + flow.RenderHeader(h) + "\n\nSTEPS = []\n\ndef run(ctx):\n    return flow.run(ctx, STEPS)\n"
 }
