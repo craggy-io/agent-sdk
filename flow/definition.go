@@ -368,7 +368,9 @@ func inputNode(in Input) *yaml.Node {
 		put(m, "params", &n)
 	}
 	if in.Limit > 0 {
-		put(m, "limit", scalar(strconv.FormatInt(in.Limit, 10)))
+		var n yaml.Node
+		_ = n.Encode(in.Limit)
+		put(m, "limit", &n)
 	}
 	return m
 }

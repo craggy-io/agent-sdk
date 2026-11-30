@@ -101,6 +101,14 @@ func TestADefinitionReadsAndWritesBack(t *testing.T) {
 	if !reflect.DeepEqual(d, again) {
 		t.Fatalf("written back differently:\n%s", d.Render())
 	}
+	// Every kind of input writes back as it reads, a dataset's limit and
+	// params among them.
+	d.Inputs["cves"] = flow.Input{Dataset: "nvd/cves", Key: "id", Where: "score > 7", Params: map[string]any{"since": "2020"}, Limit: 25}
+	d.InputOrder = append(d.InputOrder, "cves")
+	again, err = flow.ReadDefinition([]byte(d.Render()))
+	if err != nil || !reflect.DeepEqual(again.Inputs["cves"], d.Inputs["cves"]) {
+		t.Fatalf("dataset input written back as %+v (%v): %s", again, err, d.Render())
+	}
 	if _, err := flow.ReadDefinition([]byte("title: x\nstep: []\n")); err == nil || !strings.Contains(err.Error(), `no field "step"`) {
 		t.Fatalf("a misspelt field: %v", err)
 	}
