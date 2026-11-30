@@ -175,6 +175,15 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 				out[DefinitionFile] = *op.Text
 				dirty = false
 				said = append(said, "rewrote "+DefinitionFile)
+				// A step written into the source whose script isn't there
+				// yet starts from the template, as an added one does.
+				for _, s := range d.Steps {
+					if _, ok := out[s.Script]; !ok && checkScriptPath(s.Script) == nil {
+						out[s.Script] = StepTemplate(s)
+						scripts = true
+						said = append(said, "wrote "+s.Script)
+					}
+				}
 				continue
 			case op.Text == nil:
 				delete(out, op.Path)

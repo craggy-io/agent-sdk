@@ -192,6 +192,12 @@ func TestEditsChangeTheDefinitionOrOneScript(t *testing.T) {
 	if err != nil || src[flow.DefinitionFile] != good {
 		t.Fatalf("source edit: %v", err)
 	}
+	// A step written into the source starts with a script from the template.
+	grown := good + "  - id: publish\n    script: steps/publish.star\n    inputs: {summary: summarize}\n"
+	src, summary, err = flow.Apply(b, []flow.Op{{Op: "file", Path: flow.DefinitionFile, Text: &grown}})
+	if err != nil || !strings.Contains(src["steps/publish.star"], `summary = ctx["inputs"]["summary"]`) || summary != "Rewrote pipeline.yaml, wrote steps/publish.star" {
+		t.Fatalf("source with a new step: %q, %v", summary, err)
+	}
 }
 
 // What is wrong with a definition is a problem at the step it is in.
