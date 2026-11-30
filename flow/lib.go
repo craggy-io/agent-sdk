@@ -29,8 +29,6 @@ type Event struct {
 	Keys  []string `json:"keys,omitempty"`
 	Done  string   `json:"done,omitempty"`
 	Count int      `json:"count,omitempty"`
-	// Stopped is the approve step whose No ended the run.
-	Stopped string `json:"stopped,omitempty"`
 }
 
 // ReadEvent reads a line a run printed; ok is false for any other line.

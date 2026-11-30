@@ -70,7 +70,6 @@ pipeline(title = "Nested")
 STEPS = [
     flow.for_each(id = "outer", over = "rows", item = "row", steps = [
         flow.for_each(id = "inner", over = "row.parts", item = "part", steps = [
-            flow.approve(id = "ask", prompt = "Review?"),
             flow.dataset(id = "save", over = "part", collection = "parts"),
         ]),
     ]),
@@ -80,7 +79,7 @@ def run(ctx):
     return flow.run(ctx, STEPS)
 `
 	got := problems(flow.Validate(flow.Bundle{flow.FileName: src}, flow.Env{}))
-	for _, want := range []string{"step ask: ask a person outside a For each", "step save: save as dataset outside a For each", "step bad: reads part, which no earlier step makes"} {
+	for _, want := range []string{"step save: save as dataset outside a For each", "step bad: reads part, which no earlier step makes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}

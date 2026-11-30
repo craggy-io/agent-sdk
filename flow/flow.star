@@ -41,9 +41,6 @@ def _agent(id, prompt, input, out, title = "", agent = "", model = "med", schema
 def _workflow(id, workflow, out, input = "", title = ""):
     return _step("workflow", id, title, workflow = workflow, input = input, out = out)
 
-def _approve(id, prompt, show = "", title = ""):
-    return _step("approve", id, title, prompt = prompt, show = show)
-
 def _ask(id, prompt, input, out, title = "", model = "low", schema = "", many = False, max_tokens = 2000):
     return _step("ask", id, title, prompt = prompt, input = input, out = out, model = model, schema = schema, many = many, max_tokens = max_tokens)
 
@@ -291,12 +288,6 @@ def _workflow_run(s, env):
     if res["status"] != "done":
         fail("step %s: the workflow stopped: %s" % (s["id"], res.get("error", res["status"])))
     return res["value"]
-
-def _approve_run(s, env):
-    """Asks a person; the host holds the run until they answer. True goes on."""
-    shown = _get(env, s["show"]) if s.get("show") else None
-    res = call("core.pipelines.approve@1", step = s["id"], prompt = _render(s["prompt"], env), value = shown)
-    return res["yes"]
 
 def _call_run(s, env):
     params = dict(s["args"])
@@ -615,8 +606,6 @@ def _leaf(ctx, s, env, keys, order = 0):
         return _tag(_call_run(s, env), keys)
     if k == "workflow":
         return _tag(_workflow_run(s, env), keys)
-    if k == "approve":
-        return _approve_run(s, env)
     if k == "code":
         return s["fn"](env)
     fail("unknown step kind %r" % k)
@@ -723,9 +712,6 @@ def _run(ctx, steps):
             datasets += 1
             order = datasets
         out = _leaf(ctx, s, env, [], order)
-        if s["kind"] == "approve" and not out:
-            _emit({"stopped": s["id"]})
-            break
         name = _output(s)
         if name:
             env[name] = out
@@ -739,7 +725,6 @@ flow = struct(
     for_each = _for_each,
     agent = _agent,
     workflow = _workflow,
-    approve = _approve,
     ask = _ask,
     decide = _decide,
     embed = _embed,

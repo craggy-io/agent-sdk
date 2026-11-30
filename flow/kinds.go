@@ -61,13 +61,6 @@ var (
 // Call is the kind that calls any capability.
 const Call = "call"
 
-// Approve is the kind that stops a run until a person answers.
-const Approve = "approve"
-
-// ApproveRef is what an approve step calls: the host's answer to it. A
-// host that can't wait for a person doesn't serve it.
-const ApproveRef = "core.pipelines.approve@1"
-
 // Kinds are the step kinds, in the order an Add a step menu lists them.
 var Kinds = []Kind{
 	{Name: "read", Label: "Read data", Capability: "data.remote.sql@1", Tone: "info", Detail: "Rows of one of the pipeline's inputs.",
@@ -89,8 +82,6 @@ var Kinds = []Kind{
 			p("criteria", "string", "How to decide", ""), p("explain", "bool", "With a reason", false), p("model", "model", "Model", "low")}},
 	{Name: "workflow", Label: "Run a workflow", Capability: "core.workflows.run@1", Spends: true, Tone: "accent", Detail: "Runs an installed workflow with an earlier step's output as its input.",
 		Params: []Param{idParam, titleParam, req("workflow", "workflow", "Workflow"), p("input", "var", "Input", ""), req("out", "var", "Output")}},
-	{Name: Approve, Label: "Ask a person", Capability: ApproveRef, Tone: "warning", Detail: "Stops the run until a person answers: Yes goes on, No ends the run.",
-		Params: []Param{idParam, titleParam, req("prompt", "template", "Question"), p("show", "var", "Show them", "")}},
 	{Name: "embed", Label: "Embed", Capability: "core.models.embed@1", Spends: true, Tone: "accent", Detail: "Adds an embedding to each item.",
 		Params: []Param{idParam, titleParam, req("over", "var", "Over"), req("field", "string", "Field"), req("out", "var", "Output"), p("model", "model", "Model", "embed")}},
 	{Name: "keep_if", Label: "Keep if", Tone: "neutral", Detail: "Keeps the items whose field passes a test. Free.",

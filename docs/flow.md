@@ -27,7 +27,7 @@ problems := flow.Validate(b, flow.Env{Host: "Craggy Studio", Served: served, For
   for byte. A function a step can't express is a Code step (`fn = name`).
   A file with no `STEPS` is a hand-written `run()`.
 - `Kinds` are the step kinds with their parameters, in `flow.star`'s
-  order: read, for_each, agent, workflow, approve, ask, decide, embed, keep_if,
+  order: read, for_each, agent, workflow, ask, decide, embed, keep_if,
   group, sort, save, export, dataset, call, code. `Step.Calls` is the capability a step calls, `Step.Reads`
   the variables it reads, and `Step.Line` where it is written. A `choice`
   parameter is one of its `Options`.
@@ -73,9 +73,7 @@ problems := flow.Validate(b, flow.Env{Host: "Craggy Studio", Served: served, For
 - `agent` runs an agent made for the step, or with `agent = "<id>"` an
   installed agent with its own tools (`studio.agent` gets `agent` in its
   input). `workflow` runs an installed workflow on an earlier step's
-  output. `approve` calls `core.pipelines.approve@1` with its question
-  filled in and what `show` names; No ends the run there (an event with
-  `stopped`). It can't sit inside a For each.
+  output.
 - Edits keep `requires` whole: `Apply` adds each capability the steps
   call (`Needs`), never removes one.
 - Steps travel as JSON: `{"kind": ..., <args in order>}`, a Code step's

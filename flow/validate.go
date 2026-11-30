@@ -275,9 +275,6 @@ func Validate(b Bundle, env Env) []Problem {
 					}
 				}
 			}
-			if s.Kind == Approve && inLoop {
-				add(FileName, id, "ask a person outside a For each: one question for the run")
-			}
 			if s.Kind == "for_each" {
 				child := make(map[string]bool, len(vars)+1)
 				for name := range vars {

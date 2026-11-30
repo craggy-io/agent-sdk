@@ -14,14 +14,13 @@ const triage = `load("@craggy/flow.star", "flow")
 pipeline(
     title = "Triage",
     inputs = {"lab": flow.param("lab", label = "Lab"), "limit": flow.param("number", default = 5)},
-    requires = ["artifacts.list@1", "core.workflows.run@1", "core.pipelines.approve@1"],
+    requires = ["artifacts.list@1", "core.workflows.run@1", "notes.get@1"],
 )
 
 STEPS = [
     flow.read(id = "lab", input = "lab"),
     flow.call(id = "apks", capability = "artifacts.list@1", bind = {"lab": "lab"}, out = "apks"),
     flow.agent(id = "check", agent = "secrets-hunter", prompt = "check.md", input = "apks", out = "secrets"),
-    flow.approve(id = "ok", prompt = "File {secrets.count} in {lab}?", show = "secrets"),
     flow.workflow(id = "file", workflow = "file-findings", input = "secrets", out = "filed"),
 ]
 
@@ -62,16 +61,16 @@ func TestValueInputs(t *testing.T) {
 }
 
 // The new steps check what the host has: value inputs, installed agents
-// and workflows, and an approve outside any For each.
+// and workflows, and a capability the host serves.
 func TestNewStepsAreChecked(t *testing.T) {
 	served := func(string) bool { return true }
 	if probs := flow.Validate(triageBundle(), flow.Env{Served: served, Values: true,
 		Agent: func(id string) bool { return id == "secrets-hunter" }, Workflow: func(n string) bool { return n == "file-findings" }}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
 	}
-	studio := flow.Validate(triageBundle(), flow.Env{Host: "Craggy Studio", Served: func(r string) bool { return r != flow.ApproveRef }})
+	studio := flow.Validate(triageBundle(), flow.Env{Host: "Craggy Studio", Served: func(r string) bool { return r != "notes.get@1" }})
 	want := []string{
-		"requires core.pipelines.approve@1, which Craggy Studio doesn't offer",
+		"requires notes.get@1, which Craggy Studio doesn't offer",
 		"input lab is a value (flow.param), which Craggy Studio doesn't give a run",
 		"step check: Craggy Studio runs only agents made for the step, not installed ones",
 	}
@@ -87,12 +86,6 @@ func TestNewStepsAreChecked(t *testing.T) {
 			t.Errorf("no %q in:\n%s", w, harness)
 		}
 	}
-	inLoop := strings.Replace(flow.Template(flow.Header{Title: "x", Requires: []string{flow.ApproveRef}}), "STEPS = []", `STEPS = [
-    flow.for_each(id = "each", over = "x", item = "y", steps = [flow.approve(id = "ok", prompt = "?")]),
-]`, 1)
-	if got := problems(flow.Validate(flow.Bundle{flow.FileName: inLoop}, flow.Env{})); !strings.Contains(got, "step ok: ask a person outside a For each") {
-		t.Errorf("approve in a loop: %s", got)
-	}
 }
 
 func problems(ps []flow.Problem) string {
@@ -103,42 +96,27 @@ func problems(ps []flow.Problem) string {
 	return strings.Join(msgs, "\n")
 }
 
-// An agent step names its installed agent to studio.agent; an approve
-// asks with its question filled in, and No ends the run there; a workflow
+// An agent step names its installed agent to studio.agent; a workflow
 // step runs the workflow it names on its input.
-func TestApproveAgentAndWorkflowSteps(t *testing.T) {
+func TestAgentAndWorkflowSteps(t *testing.T) {
 	inputs := map[string]any{"lab": "banking", "limit": 5}
-	answer := func(yes bool) func(called) any {
-		return func(c called) any {
-			switch c.Ref {
-			case "artifacts.list@1":
-				return []any{"a.apk"}
-			case "core.pipelines.approve@1":
-				return map[string]any{"yes": yes}
-			}
-			return map[string]any{"status": "done", "value": map[string]any{"count": 2}}
+	calls, _, _ := run(t, triageBundle(), inputs, func(c called) any {
+		if c.Ref == "artifacts.list@1" {
+			return []any{"a.apk"}
 		}
-	}
-	calls, events, _ := run(t, triageBundle(), inputs, answer(false))
+		return map[string]any{"status": "done", "value": map[string]any{"count": 2}}
+	})
 	refs := []string{}
 	for _, c := range calls {
 		refs = append(refs, c.Ref)
 	}
-	if strings.Join(refs, " ") != "artifacts.list@1 core.workflows.run@1 core.pipelines.approve@1" {
-		t.Fatalf("No still ran on: %v", refs)
+	if strings.Join(refs, " ") != "artifacts.list@1 core.workflows.run@1 core.workflows.run@1" {
+		t.Fatalf("calls: %v", refs)
 	}
 	if a := calls[1].Args["input"].(map[string]any); a["agent"] != "secrets-hunter" {
 		t.Fatalf("agent input = %v", a)
 	}
-	if q := calls[2].Args; q["prompt"] != "File 2 in banking?" || q["step"] != "ok" {
-		t.Fatalf("approve asked %v", q)
-	}
-	if last := events[len(events)-1]; last.Stopped != "ok" {
-		t.Fatalf("last event = %+v", last)
-	}
-
-	calls, _, _ = run(t, triageBundle(), inputs, answer(true))
-	wf := calls[len(calls)-1]
+	wf := calls[2]
 	if wf.Args["workflow"] != "file-findings" || !reflect.DeepEqual(wf.Args["input"], map[string]any{"count": float64(2)}) {
 		t.Fatalf("workflow call = %+v", wf)
 	}
@@ -148,13 +126,13 @@ func TestApproveAgentAndWorkflowSteps(t *testing.T) {
 // serve, no workflow step without installed workflows, and no installed
 // agent choice without installed agents.
 func TestEnvKinds(t *testing.T) {
-	studio := flow.Env{Served: func(r string) bool { return r != flow.ApproveRef }}
+	studio := flow.Env{Served: func(r string) bool { return r != "core.models.embed@1" }}
 	names := map[string]flow.Kind{}
 	for _, k := range studio.Kinds() {
 		names[k.Name] = k
 	}
-	if _, ok := names[flow.Approve]; ok {
-		t.Error("approve offered where it isn't served")
+	if _, ok := names["embed"]; ok {
+		t.Error("embed offered where it isn't served")
 	}
 	if _, ok := names["workflow"]; ok {
 		t.Error("workflow offered without installed workflows")
