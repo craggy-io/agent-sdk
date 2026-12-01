@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"github.com/craggy-io/agent-sdk/agentdef"
+	"github.com/craggy-io/agent-sdk/flow"
 	scriptschema "github.com/craggy-io/script-services/schema"
 	"go.starlark.net/starlark"
 )
@@ -41,6 +42,7 @@ func predeclared(e *exec) starlark.StringDict {
 		"config":       b("config", builtinConfig),
 		"render":       b("render", builtinRender),
 		"json":         jsonModule(),
+		"base64":       flow.Base64,
 		"spawn":        b("spawn", builtinSpawn),
 		"send":         b("send", builtinSend),
 		"interrupt":    b("interrupt", controlBuiltin("interrupt")),
@@ -53,7 +55,7 @@ func predeclared(e *exec) starlark.StringDict {
 		// A chat turn runs its roles, one after another or side by side,
 		// and composes their text.
 		return starlark.StringDict{"workflow": pre["workflow"], "role": pre["role"], "schema": pre["schema"], "agent": b("agent", chatAgent),
-			"spec": b("spec", chatSpec), "parallel": pre["parallel"], "render": pre["render"], "json": pre["json"]}
+			"spec": b("spec", chatSpec), "parallel": pre["parallel"], "render": pre["render"], "json": pre["json"], "base64": pre["base64"]}
 	}
 	return pre
 }

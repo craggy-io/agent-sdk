@@ -32,7 +32,8 @@ run on Go goroutines; Starlark waits), `define`, `workflow_run`,
 `Resume`), `call` and `tools.*` (journaled tool calls through the
 workflow's tool view), `spawn`/`send`/`interrupt`/`resume`/`close`/
 `status`/`list_agents`, plus `phase`, `log`, `budget`, `config`,
-`render`, `json`, `schema`.
+`render`, `json`, `base64` (`encode(text or bytes)`, `decode(string)` to
+bytes), `schema`.
 
 Threads: an `agent` call that names no `thread=` runs on its run's own
 thread, `workflow:<run ID>`, which every agent of the run shares and a

@@ -64,7 +64,7 @@ func (w *Workflow) Source() string { return string(w.Unit.Source()) }
 // workflowBuiltins are the names a workflow script and the modules it
 // loads see. Package workflow provides exactly these (its tests check).
 var workflowBuiltins = []string{
-	"agent", "ask", "budget", "call", "close", "config", "define", "interrupt",
+	"agent", "ask", "base64", "budget", "call", "close", "config", "define", "interrupt",
 	"json", "list_agents", "log", "parallel", "phase", "render", "resume", "role",
 	"schema", "send", "spawn", "spec", "start", "status", "tools", "wait",
 	"workflow", "workflow_run",

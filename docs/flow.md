@@ -266,7 +266,10 @@ whole as one script step.
 A host runs `Bundle.Program` as `pipeline.star` and gives the run:
 
 - the built-ins `call(ref, **args)` (over the capabilities the pipeline
-  requires), `struct`, `json` and a `pipeline` that does nothing;
+  requires), `struct`, `json`, `base64` (`Base64`: `encode(text or bytes)`
+  to a string, `decode(string)` to bytes, so a script can send a file it
+  composed to `artifacts.import` as `name` and `data`) and a `pipeline`
+  that does nothing;
 - `Bundle.Modules()` to load (`Lib` as `@craggy/flow.star`, and the
   bundle's own `.star` files, each step's script among them);
 - `ctx = {"inputs": {...}, "files": Bundle.Flow(), "mode": ...}`, with the
