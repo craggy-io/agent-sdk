@@ -38,10 +38,10 @@ func (b Bundle) Program() (string, error) {
 	w.WriteString("# Made from " + DefinitionFile + " for this run. Edit the definition or a step's script, never this.\n")
 	w.WriteString("load(" + quote(Module) + ", \"flow\")\n")
 	for i, s := range steps {
-		if _, ok := b[s.Script]; !ok {
-			return "", fmt.Errorf("%s: step %s's script %s doesn't exist", DefinitionFile, s.ID, s.Script)
+		if _, ok := b[s.Carrier.Script]; !ok {
+			return "", fmt.Errorf("%s: step %s's script %s doesn't exist", DefinitionFile, s.ID, s.Carrier.Script)
 		}
-		w.WriteString("load(" + quote(s.Script) + ", " + scriptAlias(i) + " = \"run\")\n")
+		w.WriteString("load(" + quote(s.Carrier.Script) + ", " + scriptAlias(i) + " = \"run\")\n")
 	}
 	w.WriteString("\nPLAN = [\n")
 	for _, s := range steps {

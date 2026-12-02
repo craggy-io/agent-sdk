@@ -1,3 +1,4 @@
+kind: core.flow@1
 title: Android assessment
 description: Research an Android app and its vendor, review the libraries it bundles for known advisories, decompile it, list its shared objects and search each 64-bit ARM one for dangerous functions in Ghidra.
 inputs: {}
@@ -7,45 +8,48 @@ takes: [android.apk]
 steps:
   - id: research
     title: Find what is publicly known
-    agent: campaign-worker
-    goal: Find what is publicly known about this app and its vendor, and write it up as a short brief.
+    carrier:
+      agent: campaign-worker
+      goal: Find what is publicly known about this app and its vendor, and write it up as a short brief.
+      guidance:
+        - Read the APK's manifest with android.manifest for its package, version and permissions.
+        - Use the web if you can reach it. Prefer primary sources, and say which build each claim is about.
+        - Store the brief as a Markdown file with artifacts.import.
     gates:
       - {at: before-done, when: {decision: person}}
     accepts: [android.apk]
     emits: [artifact.blob]
-    guidance:
-      - Read the APK's manifest with android.manifest for its package, version and permissions.
-      - Use the web if you can reach it. Prefer primary sources, and say which build each claim is about.
-      - Store the brief as a Markdown file with artifacts.import.
   - id: dependencies
     title: Review its libraries for known advisories
-    goal: Identify the third-party libraries this APK bundles, with android.dependencies, and say which have known advisories.
+    carrier:
+      goal: Identify the third-party libraries this APK bundles, with android.dependencies, and say which have known advisories.
+      guidance:
+        - android.dependencies records its own report; name that report's artifact id in made.
+        - Say plainly what it could not check.
     after: [research]
     accepts: [android.apk]
     emits: [artifact]
-    guidance:
-      - android.dependencies records its own report; name that report's artifact id in made.
-      - Say plainly what it could not check.
   - id: decompile
     title: Decompile the APK
-    station: apk-decompile
+    carrier: {station: apk-decompile}
     after: [dependencies]
     accepts: [android.apk]
     emits: [artifact.tree]
   - id: shared-objects
     title: List the shared objects
-    station: shared-objects
+    carrier: {station: shared-objects}
     follows: decompile
     emits: [artifact.table]
     show: {count: rows}
   - id: dangerous-functions
     title: Search each 64-bit ARM library for dangerous functions
-    goal: Search {item} for dangerous functions in Ghidra.
+    carrier:
+      goal: Search {item} for dangerous functions in Ghidra.
+      guidance:
+        - "The table was made from the decompiled tree: run ghidra.analyze on that tree with the row's path, then read its report with ghidra.functions and ghidra.references."
+        - Look for unbounded copies and formatting (strcpy, strcat, sprintf, gets), command execution (system, popen, exec*) and memcpy or read with a length the caller controls.
+        - 'Store one JSON report for the library with artifacts.import, shaped {"library": path, "digest": the row''s digest, "findings": [{"function": the calling function, "address": the call site, "call": the sink called, "category": copy, format, exec or read, "why": one sentence}]}, and name only that report in made: the scripts you ran on the way are not what you made. A library with no findings has "findings": [].'
     forEach: {from: shared-objects, rows: artifact.table, where: {arch: arm64-v8a}, key: path}
     emits: [artifact.blob]
     requires: [ghidra.analyze, ghidra.functions]
     show: {count: items}
-    guidance:
-      - "The table was made from the decompiled tree: run ghidra.analyze on that tree with the row's path, then read its report with ghidra.functions and ghidra.references."
-      - Look for unbounded copies and formatting (strcpy, strcat, sprintf, gets), command execution (system, popen, exec*) and memcpy or read with a length the caller controls.
-      - 'Store one JSON report for the library with artifacts.import, shaped {"library": path, "digest": the row''s digest, "findings": [{"function": the calling function, "address": the call site, "call": the sink called, "category": copy, format, exec or read, "why": one sentence}]}, and name only that report in made: the scripts you ran on the way are not what you made. A library with no findings has "findings": [].'

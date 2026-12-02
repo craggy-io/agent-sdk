@@ -1,21 +1,25 @@
 # flow
 
 A flow is a bundle of files published as the contribution kind
-`core.flow@1`. Its `flow.yaml` is a control document that declares the
-flow: its title, its inputs and outputs, the capabilities it requires,
-its limits, and its steps, with their order, how each step's output feeds
-later steps, what runs each step (a Starlark script, a capability, an
-agent's goal, a workflow or another flow), what a step repeats over, and
-the gates its work waits at. A pipeline is the plainest flow: steps that
+`core.flow@1`. Its `flow.yaml` is a control document, written in the
+control language's common form (craggy-harness
+`docs/common-form-adr.md`), that declares the flow: its kind, its title,
+its inputs and outputs, the capabilities it requires, its limits, and its
+steps, with their order, how each step's output feeds later steps, each
+step's carrier (a Starlark script, a capability, an agent's goal, a
+workflow, another flow or a station), what a step repeats over, and the
+gates its work waits at. A pipeline is the plainest flow: steps that
 are scripts, run once each, in order. Craggy Studio edits flows and runs
 the ones whose steps are all scripts in the cloud; the harness runs every
 flow in its core, a work item per step and per thing a step repeats over,
 and edits them with `core.flows.*`.
 
-The formats flows replaced, `pipeline.yaml` and a whole-program
-`pipeline.star`, are read in one place only: `Upgrade` (below).
+The formats flows replaced, `pipeline.yaml`, a whole-program
+`pipeline.star` and a `flow.yaml` written before the common form, are read
+in one place only: `Upgrade` (below).
 
 ```yaml
+kind: core.flow@1
 title: Evidence review
 inputs:
   component: {type: text, label: Component, default: HTTP parser}
@@ -23,12 +27,12 @@ requires: [core.packs.write@1]
 steps:
   - id: collect
     title: Collect evidence
-    script: steps/collect.star
+    carrier: {script: steps/collect.star}
     inputs:
       component: input.component
   - id: summarize
     title: Summarize evidence
-    script: steps/summarize.star
+    carrier: {script: steps/summarize.star}
     inputs:
       evidence: collect          # the collect step's whole output
 ```
@@ -58,18 +62,23 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
 
 ## The definition
 
-- `flow.yaml` takes `title`, `description`, `version`, `takes`, `inputs`,
-  `outputs`, `requires`, `limits` and `steps`, and nothing else: a misspelt field is
-  an error, never dropped.
+- `flow.yaml` takes `kind`, `title`, `description`, `version`, `takes`,
+  `inputs`, `outputs`, `requires`, `limits` and `steps`, and nothing else:
+  a misspelt field is an error, never dropped. `kind` is `core.flow@1`
+  and comes first; a flow.yaml without it is refused.
   `ReadDefinition` reads it; `Definition.Render` writes it canonically,
   inputs and step inputs in the order they were declared.
 - An input is a dataset's rows (`{dataset, key, where, recipe, params,
   limit}`) or one value the run is given (`{type, label, default}`, a type
   from `ValueTypes`).
-- A step is `{id, title, inputs, with, after}` and exactly one of
-  `script`, `capability`, `agent` (with its `goal`; `goal` alone is the
-  host's default agent), `workflow` and `flow` (`<bundle>/<id>`, pinned
-  when a run starts, or `@<digest>`). `inputs` names what its work reads
+- A step is `{id, title, carrier, inputs, with, after}`. Its `carrier`
+  (`StepDef.Carrier`) is exactly one of `script`, `capability`, `agent`
+  (with its `goal`; `goal` alone is the host's default agent, and an agent
+  takes `guidance` and the `output` schema its answer ends with),
+  `workflow`, `flow` (`<bundle>/<id>`, pinned when a run starts, or
+  `@<digest>`) and `station`. A carrier's field written beside the step's
+  other fields, as flows were before the common form, is refused with what
+  to write instead. `inputs` names what its work reads
   (a script's `ctx["inputs"]`, a capability's arguments, an agent's
   brief), each with a source: `input.<name>` for a flow input, `<step>`
   for a step's whole output, `<step>.<field>...` for a field of it, and
@@ -89,8 +98,9 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
   each work item: a person lets each one start, or sets it aside, and the
   rest go on. The host checks the transitions; `flow` checks their shape.
 - A flow can also work over what a lab holds, as a campaign runs it:
-  `station` runs a step at a station (a reusable gated step, `<station>`
-  of the flow's bundle or `<bundle>/<station>`, given `with` and, over it,
+  a `station` carrier runs a step at a station (a reusable gated step,
+  `<station>` of the flow's bundle, `<bundle>/<station>`, or `lab/<name>`
+  of the lab's own, pinned with `@<revision>`, given `with` and, over it,
   what its `inputs` name for the work item, a field that names nothing
   left out); `follows`
   names the step whose work in the lab a step runs on, once it is done
@@ -100,8 +110,7 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
   rows: <table type>, where, key}` repeats over the artifacts, or the
   rows of the tables, that step made, a work item each, `item` being the
   artifact or row; `requires` are capabilities a step needs installed;
-  `show` is what its figure counts; an agent step takes `guidance` and the
-  `output` schema its answer ends with. A flow's `takes` are the types of
+  `show` is what its figure counts. A flow's `takes` are the types of
   what a run starts on, and `version` its author's revision count.
 - `limits` are `{usd, minutes, calls}` for a whole run and `{usd,
   minutes}` for one item's; `emits` names the types a step leaves in the
@@ -170,9 +179,10 @@ alone.
 
 ## Upgrading pipelines
 
-`Upgrade` is the one place the replaced formats are read. A bundle with
-`pipeline.yaml` has it renamed `flow.yaml` (every field it has means the
-same). A whole-program `pipeline.star` is translated (below) when that can
+`Upgrade` is the one place the replaced formats are read. A `flow.yaml`
+written before the common form has its kind put first and each step's
+carrier moved under `carrier`. A bundle with `pipeline.yaml` has it read
+so and renamed `flow.yaml` (every field it has means the same). A whole-program `pipeline.star` is translated (below) when that can
 be done faithfully, and otherwise kept byte for byte as `steps/program.star`,
 the script of the flow's one step `program`, which takes every input and
 whose output is the flow's `result`: it runs as it was written. A bundle

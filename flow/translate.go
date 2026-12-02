@@ -174,7 +174,7 @@ func Translate(b Bundle) Translation {
 	}
 	datasets := 0
 	for _, s := range fl.Steps {
-		def := StepDef{ID: s.ID(), Title: s.String("title"), Script: ScriptPath(s.ID()), Inputs: map[string]string{}}
+		def := StepDef{ID: s.ID(), Title: s.String("title"), Carrier: Carrier{Script: ScriptPath(s.ID())}, Inputs: map[string]string{}}
 		take := func(name, source string) {
 			if _, ok := def.Inputs[name]; !ok {
 				def.InputOrder = append(def.InputOrder, name)
@@ -203,7 +203,7 @@ func Translate(b Bundle) Translation {
 			datasets++
 			extra = fmt.Sprintf(", order = %d", datasets)
 		}
-		out[def.Script] = translatedScript(s, fns, extra)
+		out[def.Carrier.Script] = translatedScript(s, fns, extra)
 		if s.Kind == "for_each" {
 			for _, v := range loopOutputs(s.Steps()) {
 				define(v, s.ID()+"."+v)

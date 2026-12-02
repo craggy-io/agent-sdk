@@ -92,8 +92,8 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 			if d.Step(s.ID) != nil {
 				return fail("a step %q already exists", s.ID)
 			}
-			if _, exists := out[s.Script]; s.Script != "" && !exists {
-				out[s.Script] = script
+			if _, exists := out[s.Carrier.Script]; s.Carrier.Script != "" && !exists {
+				out[s.Carrier.Script] = script
 				scripts = true
 			}
 			at, err := position(d, op.After)
@@ -160,10 +160,10 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 			}
 			used := false
 			for _, other := range d.Steps {
-				used = used || other.Script == gone.Script
+				used = used || other.Carrier.Script == gone.Carrier.Script
 			}
 			if !used {
-				delete(out, gone.Script)
+				delete(out, gone.Carrier.Script)
 			}
 			dirty = true
 			scripts = true
@@ -190,13 +190,13 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 				// A step written into the source whose script isn't there
 				// yet starts from the template, as an added one does.
 				for _, s := range d.Steps {
-					if s.Script == "" {
+					if s.Carrier.Script == "" {
 						continue
 					}
-					if _, ok := out[s.Script]; !ok && checkScriptPath(s.Script) == nil {
-						out[s.Script] = StepTemplate(s)
+					if _, ok := out[s.Carrier.Script]; !ok && checkScriptPath(s.Carrier.Script) == nil {
+						out[s.Carrier.Script] = StepTemplate(s)
 						scripts = true
-						said = append(said, "wrote "+s.Script)
+						said = append(said, "wrote "+s.Carrier.Script)
 					}
 				}
 				continue
@@ -264,7 +264,7 @@ func Apply(b Bundle, ops []Op) (Bundle, string, error) {
 func ScriptNeeds(b Bundle, d *Definition) []string {
 	out := append([]string{}, d.Requires...)
 	for _, s := range d.Steps {
-		for _, c := range ScriptCalls(s.Script, b[s.Script]) {
+		for _, c := range ScriptCalls(s.Carrier.Script, b[s.Carrier.Script]) {
 			if !contains(out, c) {
 				out = append(out, c)
 			}
@@ -288,16 +288,16 @@ func newStep(b Bundle, d *Definition, op Op) (StepDef, string, error) {
 		if s.Kind() != "" && s.Kind() != RunScript {
 			return s, "", nil
 		}
-		if s.Script == "" {
-			s.Script = ScriptPath(s.ID)
+		if s.Carrier.Script == "" {
+			s.Carrier.Script = ScriptPath(s.ID)
 		}
-		if err := checkScriptPath(s.Script); err != nil {
+		if err := checkScriptPath(s.Carrier.Script); err != nil {
 			return s, "", err
 		}
 		return s, StepTemplate(s), nil
 	case op.Step != nil:
 		fs := op.Step
-		s := StepDef{ID: fs.ID(), Title: fs.String("title"), Script: ScriptPath(fs.ID())}
+		s := StepDef{ID: fs.ID(), Title: fs.String("title"), Carrier: Carrier{Script: ScriptPath(fs.ID())}}
 		if err := checkStepDef(s); err != nil {
 			return s, "", err
 		}
@@ -328,7 +328,7 @@ func newStep(b Bundle, d *Definition, op Op) (StepDef, string, error) {
 		if fs.Kind == Dataset {
 			n := 1
 			for _, other := range d.Steps {
-				if st, ok := ScriptStep(other.Script, b[other.Script]); ok && st.Kind == Dataset {
+				if st, ok := ScriptStep(other.Carrier.Script, b[other.Carrier.Script]); ok && st.Kind == Dataset {
 					n++
 				}
 			}
@@ -345,7 +345,7 @@ func newStep(b Bundle, d *Definition, op Op) (StepDef, string, error) {
 func producer(b Bundle, d *Definition, v string) string {
 	for i := len(d.Steps) - 1; i >= 0; i-- {
 		s := d.Steps[i]
-		fs, ok := ScriptStep(s.Script, b[s.Script])
+		fs, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script])
 		if !ok {
 			continue
 		}
@@ -386,32 +386,32 @@ func checkStepDef(s StepDef) error {
 // clearRun takes away what runs s, its script too when no other step
 // runs it, so another kind can be set.
 func clearRun(b Bundle, d *Definition, s *StepDef) {
-	if s.Script != "" {
+	if s.Carrier.Script != "" {
 		shared := false
 		for _, other := range d.Steps {
-			shared = shared || (other.ID != s.ID && other.Script == s.Script)
+			shared = shared || (other.ID != s.ID && other.Carrier.Script == s.Carrier.Script)
 		}
 		if !shared {
-			delete(b, s.Script)
+			delete(b, s.Carrier.Script)
 		}
 	}
-	s.Script, s.Capability, s.Agent, s.Goal, s.Workflow, s.Flow, s.Station = "", "", "", "", "", "", ""
+	s.Carrier.Script, s.Carrier.Capability, s.Carrier.Agent, s.Carrier.Goal, s.Carrier.Workflow, s.Carrier.Flow, s.Carrier.Station = "", "", "", "", "", "", ""
 }
 
 func setString(s *StepDef, name, v string) {
 	switch name {
 	case "capability":
-		s.Capability = v
+		s.Carrier.Capability = v
 	case "agent":
-		s.Agent = v
+		s.Carrier.Agent = v
 	case "goal":
-		s.Goal = v
+		s.Carrier.Goal = v
 	case "workflow":
-		s.Workflow = v
+		s.Carrier.Workflow = v
 	case "flow":
-		s.Flow = v
+		s.Carrier.Flow = v
 	case "station":
-		s.Station = v
+		s.Carrier.Station = v
 	case "follows":
 		s.Follows = v
 	case "key":
@@ -495,7 +495,7 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			case "requires":
 				s.Requires = list
 			default:
-				s.Guidance = list
+				s.Carrier.Guidance = list
 			}
 		case "show", "output":
 			var m map[string]any
@@ -505,7 +505,7 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			if name == "show" {
 				s.Show = m
 			} else {
-				s.Output = m
+				s.Carrier.Output = m
 			}
 		case "with", "when", "limits":
 			var v any
@@ -548,28 +548,28 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 			if err := checkScriptPath(p); err != nil {
 				return nil, err
 			}
-			if s.Script == "" {
+			if s.Carrier.Script == "" {
 				clearRun(b, d, s)
 				if _, ok := b[p]; !ok {
 					t := *s
-					t.Script = p
+					t.Carrier.Script = p
 					b[p] = StepTemplate(t)
 				}
-				s.Script = p
+				s.Carrier.Script = p
 				continue
 			}
 			if _, ok := b[p]; !ok {
 				// A script given a new path moves there.
-				b[p] = b[s.Script]
+				b[p] = b[s.Carrier.Script]
 				shared := false
 				for _, other := range d.Steps {
-					shared = shared || (other.ID != s.ID && other.Script == s.Script)
+					shared = shared || (other.ID != s.ID && other.Carrier.Script == s.Carrier.Script)
 				}
 				if !shared {
-					delete(b, s.Script)
+					delete(b, s.Carrier.Script)
 				}
 			}
-			s.Script = p
+			s.Carrier.Script = p
 		}
 	}
 	// A new id last, so the other fields are set on the step as it was
@@ -612,18 +612,18 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 		}
 	}
 	if len(args) > 0 {
-		fs, ok := ScriptStep(s.Script, b[s.Script])
+		fs, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script])
 		if !ok {
-			return nil, fmt.Errorf("%s isn't one flow step, so %s are changed in the script itself", s.Script, strings.Join(sorted(keys(args)), ", "))
+			return nil, fmt.Errorf("%s isn't one flow step, so %s are changed in the script itself", s.Carrier.Script, strings.Join(sorted(keys(args)), ", "))
 		}
 		if err := setArgs(fs, args); err != nil {
 			return nil, err
 		}
-		text, err := SetScriptStep(s.Script, b[s.Script], fs)
+		text, err := SetScriptStep(s.Carrier.Script, b[s.Carrier.Script], fs)
 		if err != nil {
 			return nil, err
 		}
-		b[s.Script] = text
+		b[s.Carrier.Script] = text
 	}
 	return names, nil
 }
@@ -632,7 +632,7 @@ func editStep(b Bundle, d *Definition, s *StepDef, set map[string]json.RawMessag
 // step's script: one run by flow.step, or one inside its For each.
 func editScriptStep(b Bundle, d *Definition, id string, set map[string]json.RawMessage) (string, error) {
 	for _, s := range d.Steps {
-		root, ok := ScriptStep(s.Script, b[s.Script])
+		root, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script])
 		if !ok {
 			continue
 		}
@@ -643,12 +643,12 @@ func editScriptStep(b Bundle, d *Definition, id string, set map[string]json.RawM
 		if err := setArgs(target, set); err != nil {
 			return "", err
 		}
-		text, err := SetScriptStep(s.Script, b[s.Script], root)
+		text, err := SetScriptStep(s.Carrier.Script, b[s.Carrier.Script], root)
 		if err != nil {
 			return "", err
 		}
-		b[s.Script] = text
-		return s.Script, nil
+		b[s.Carrier.Script] = text
+		return s.Carrier.Script, nil
 	}
 	return "", fmt.Errorf("no step %q", id)
 }
@@ -660,7 +660,7 @@ func addInLoop(b Bundle, d *Definition, op Op) (string, error) {
 		return "", fmt.Errorf("only a flow step goes inside a For each")
 	}
 	for _, s := range d.Steps {
-		root, ok := ScriptStep(s.Script, b[s.Script])
+		root, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script])
 		if !ok {
 			continue
 		}
@@ -690,12 +690,12 @@ func addInLoop(b Bundle, d *Definition, op Op) (string, error) {
 		next := append([]*Step{}, inner[:at]...)
 		next = append(next, op.Step)
 		loop.Set("steps", append(next, inner[at:]...))
-		text, err := SetScriptStep(s.Script, b[s.Script], root)
+		text, err := SetScriptStep(s.Carrier.Script, b[s.Carrier.Script], root)
 		if err != nil {
 			return "", err
 		}
-		b[s.Script] = text
-		return s.Script, nil
+		b[s.Carrier.Script] = text
+		return s.Carrier.Script, nil
 	}
 	return "", fmt.Errorf("no For each %q", op.Parent)
 }
@@ -704,7 +704,7 @@ func addInLoop(b Bundle, d *Definition, op Op) (string, error) {
 // runs.
 func removeInLoop(b Bundle, d *Definition, id string) (string, error) {
 	for _, s := range d.Steps {
-		root, ok := ScriptStep(s.Script, b[s.Script])
+		root, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script])
 		if !ok || root.ID() == id || Find([]*Step{root}, id) == nil {
 			continue
 		}
@@ -723,12 +723,12 @@ func removeInLoop(b Bundle, d *Definition, id string) (string, error) {
 			return out
 		}
 		root.Set("steps", drop(root.Steps()))
-		text, err := SetScriptStep(s.Script, b[s.Script], root)
+		text, err := SetScriptStep(s.Carrier.Script, b[s.Carrier.Script], root)
 		if err != nil {
 			return "", err
 		}
-		b[s.Script] = text
-		return s.Script, nil
+		b[s.Carrier.Script] = text
+		return s.Carrier.Script, nil
 	}
 	return "", fmt.Errorf("no step %q", id)
 }
@@ -877,7 +877,7 @@ func (b Bundle) FlowSteps() []*Step {
 	}
 	var out []*Step
 	for _, s := range d.Steps {
-		if fs, ok := ScriptStep(s.Script, b[s.Script]); ok {
+		if fs, ok := ScriptStep(s.Carrier.Script, b[s.Carrier.Script]); ok {
 			out = append(out, fs)
 		}
 	}

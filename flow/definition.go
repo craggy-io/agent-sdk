@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,10 +14,12 @@ import (
 )
 
 // DefinitionFile is a flow's definition (the contribution kind
-// core.flow@1): the control document that declares its header, its
-// steps, their order, how each step's output feeds later ones, what each
-// step runs (a Starlark script, a capability, an agent, a workflow or
-// another flow), what it repeats over, and the gates its work waits at.
+// core.flow@1): the control document that declares its kind and header,
+// its steps, their order, how each step's output feeds later ones, each
+// step's carrier (a Starlark script, a capability, an agent, a workflow,
+// another flow or a station: the control language's one carrier,
+// docs/common-form-adr.md in craggy-harness), what it repeats over, and
+// the gates its work waits at.
 const DefinitionFile = "flow.yaml"
 
 // ContributionKind is the contribution kind a flow is published under.
@@ -34,7 +37,8 @@ const InputSource = "input."
 // on: "item", or "item.<field>".
 const ItemSource = "item"
 
-// Definition is flow.yaml read.
+// Definition is flow.yaml read. Its kind is always ContributionKind:
+// ReadDefinition refuses a document that names another or none.
 type Definition struct {
 	Title       string           `json:"title"`
 	Description string           `json:"description,omitempty"`
@@ -96,25 +100,40 @@ const (
 	RunStation    = "station"
 )
 
+// Carrier is what does a step's work, written under the step's carrier:
+// exactly one of Script, Capability, Agent with Goal, Workflow, Flow and
+// Station. An agent step may leave Agent empty for the host's default
+// agent, and then says its Goal; Guidance and Output are an agent's: what
+// it is told beside its goal, and the JSON Schema its answer ends with.
+type Carrier struct {
+	Script     string         `json:"script,omitempty"`
+	Agent      string         `json:"agent,omitempty"`
+	Goal       string         `json:"goal,omitempty"`
+	Guidance   []string       `json:"guidance,omitempty"`
+	Output     map[string]any `json:"output,omitempty"`
+	Capability string         `json:"capability,omitempty"`
+	Workflow   string         `json:"workflow,omitempty"`
+	// Flow names another flow the step runs and waits for: an installed
+	// one as <bundle>/<id>, pinned to the release installed when the
+	// calling run starts, or <bundle>/<id>@<digest> to pin one.
+	Flow string `json:"flow,omitempty"`
+	// Station runs the step at a station, a reusable gated step:
+	// <station> of the flow's own bundle, <bundle>/<station>, or
+	// lab/<name> of the lab's own; the step's with are what it is given.
+	Station string `json:"station,omitempty"`
+}
+
+// carrierKeys are what a carrier is written with.
+var carrierKeys = []string{"script", "agent", "goal", "guidance", "output", "capability", "workflow", "flow", "station"}
+
 // StepDef is one step of a definition: what it is called, what does its
 // work, what it takes from the flow's inputs and from earlier steps'
 // outputs, what it must run after besides, what it repeats over, and the
 // gates its work waits at.
 type StepDef struct {
-	ID    string `json:"id"`
-	Title string `json:"title,omitempty"`
-	// Exactly one of Script, Capability, Agent (with Goal), Workflow and
-	// Flow says what runs the step. An agent step may leave Agent empty
-	// for the host's default agent, and then says its Goal.
-	Script     string `json:"script,omitempty"`
-	Capability string `json:"capability,omitempty"`
-	Agent      string `json:"agent,omitempty"`
-	Goal       string `json:"goal,omitempty"`
-	Workflow   string `json:"workflow,omitempty"`
-	// Flow names another flow the step runs and waits for: an installed
-	// one as <bundle>/<id>, pinned to the release installed when the
-	// calling run starts, or <bundle>/<id>@<digest> to pin one.
-	Flow string `json:"flow,omitempty"`
+	ID      string  `json:"id"`
+	Title   string  `json:"title,omitempty"`
+	Carrier Carrier `json:"carrier"`
 	// Inputs are the names the step's work reads (a script's
 	// ctx["inputs"], a capability's arguments, an agent's brief), each
 	// with its source: "input.<name>" for a flow input, "<step>" for a
@@ -147,10 +166,6 @@ type StepDef struct {
 	// Follows is the step whose work in the lab this one runs on, once,
 	// after it is done: what a station step is brought. After only waits.
 	Follows string `json:"follows,omitempty"`
-	// Station runs the step at a station, a reusable gated step:
-	// <station> of the flow's own bundle, or <bundle>/<station>; with are
-	// what it is given.
-	Station string `json:"station,omitempty"`
 	// Each makes the step a work item per artifact or row of the lab a
 	// step before it made (forEach written as a mapping).
 	Each *Each `json:"each,omitempty"`
@@ -160,15 +175,17 @@ type StepDef struct {
 	Requires []string `json:"requires,omitempty"`
 	// Show is what a step's figure counts: {count: items|rows} or {sum: rows}.
 	Show map[string]any `json:"show,omitempty"`
-	// Guidance and Output are an agent step's: what it is told beside its
-	// goal, and the JSON Schema its answer ends with.
-	Guidance []string       `json:"guidance,omitempty"`
-	Output   map[string]any `json:"output,omitempty"`
 }
 
-// Kind is what runs the step: RunScript, RunCapability, RunAgent,
-// RunWorkflow or RunFlow.
-func (s StepDef) Kind() string {
+// Kind is what runs the step: its carrier's kind.
+func (s StepDef) Kind() string { return s.Carrier.Kind() }
+
+// Runs is what the step names to run: its carrier's name.
+func (s StepDef) Runs() string { return s.Carrier.Runs() }
+
+// Kind is which carrier c is: RunScript, RunCapability, RunAgent,
+// RunWorkflow, RunFlow or RunStation; empty for none.
+func (s Carrier) Kind() string {
 	switch {
 	case s.Script != "":
 		return RunScript
@@ -186,9 +203,9 @@ func (s StepDef) Kind() string {
 	return ""
 }
 
-// Runs is what the step names to run: its script, capability, agent (or
-// its goal for the default agent), workflow or flow.
-func (s StepDef) Runs() string {
+// Runs is what c names to run: its script, capability, agent (or its goal
+// for the default agent), workflow, flow or station.
+func (s Carrier) Runs() string {
 	switch s.Kind() {
 	case RunScript:
 		return s.Script
@@ -292,16 +309,23 @@ var (
 	nameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-var definitionKeys = []string{"title", "description", "version", "takes", "inputs", "outputs", "requires", "limits", "steps"}
-var stepKeys = []string{"id", "title", "script", "capability", "agent", "goal", "workflow", "flow", "inputs", "with", "after",
-	"forEach", "key", "when", "else", "gates", "limits", "emits", "station", "accepts", "requires", "show", "guidance", "output", "follows"}
+var definitionKeys = []string{"kind", "title", "description", "version", "takes", "inputs", "outputs", "requires", "limits", "steps"}
+var stepKeys = []string{"id", "title", "carrier", "inputs", "with", "after",
+	"forEach", "key", "when", "else", "gates", "limits", "emits", "accepts", "requires", "show", "follows"}
 var eachKeys = []string{"from", "type", "rows", "where", "key"}
 var gateKeys = []string{"at", "when", "else", "retries", "expires"}
 var inputKeys = []string{"type", "label", "default", "dataset", "key", "where", "recipe", "params", "limit"}
 
-// ReadDefinition reads pipeline.yaml. It refuses fields it doesn't know,
-// so a misspelt one is never silently dropped.
-func ReadDefinition(src []byte) (*Definition, error) {
+// ReadDefinition reads flow.yaml. It refuses fields it doesn't know, so a
+// misspelt one is never silently dropped, and a document that doesn't say
+// it is a flow (kind: core.flow@1). A step's carrier written beside its
+// other fields, as flows were before the common form, is refused with what
+// to write instead: only Upgrade reads that spelling.
+func ReadDefinition(src []byte) (*Definition, error) { return readDefinition(src, false) }
+
+// readDefinition reads flow.yaml; legacy also reads the spelling before
+// the common form: no kind, and a step's carrier beside its other fields.
+func readDefinition(src []byte, legacy bool) (*Definition, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(src, &root); err != nil {
 		return nil, fmt.Errorf("%s: %w", DefinitionFile, err)
@@ -314,8 +338,13 @@ func ReadDefinition(src []byte) (*Definition, error) {
 		return nil, fmt.Errorf("%s: a pipeline is a mapping of title, inputs, requires and steps", DefinitionFile)
 	}
 	d := &Definition{Inputs: map[string]Input{}, Requires: []string{}}
+	kind := ""
 	err := eachPair(doc, definitionKeys, "the pipeline", func(key string, v *yaml.Node) error {
 		switch key {
+		case "kind":
+			if err := v.Decode(&kind); err != nil || kind != ContributionKind {
+				return nodeErr(v, "kind is %s: a flow says it is one", ContributionKind)
+			}
 		case "title":
 			return v.Decode(&d.Title)
 		case "description":
@@ -353,7 +382,7 @@ func ReadDefinition(src []byte) (*Definition, error) {
 				return nodeErr(v, "steps is a list")
 			}
 			for _, sn := range v.Content {
-				s, err := readStepDef(sn)
+				s, err := readStepDef(sn, legacy)
 				if err != nil {
 					return err
 				}
@@ -365,35 +394,72 @@ func ReadDefinition(src []byte) (*Definition, error) {
 	if err != nil {
 		return nil, err
 	}
+	if kind == "" && !legacy {
+		return nil, nodeErr(doc, "a flow says what it is first: kind: %s", ContributionKind)
+	}
 	if d.Requires == nil {
 		d.Requires = []string{}
 	}
 	return d, nil
 }
 
-func readStepDef(n *yaml.Node) (StepDef, error) {
+// readCarrier reads a step's carrier mapping, or, in a legacy step, one
+// of its keys written beside the step's other fields.
+func readCarrier(c *Carrier, key string, v *yaml.Node) error {
+	switch key {
+	case "script":
+		return v.Decode(&c.Script)
+	case "capability":
+		return v.Decode(&c.Capability)
+	case "agent":
+		return v.Decode(&c.Agent)
+	case "goal":
+		return v.Decode(&c.Goal)
+	case "workflow":
+		return v.Decode(&c.Workflow)
+	case "flow":
+		return v.Decode(&c.Flow)
+	case "station":
+		return v.Decode(&c.Station)
+	case "guidance":
+		return v.Decode(&c.Guidance)
+	case "output":
+		return decodeAny(v, &c.Output)
+	}
+	return nil
+}
+
+func readStepDef(n *yaml.Node, legacy bool) (StepDef, error) {
 	if n.Kind != yaml.MappingNode {
-		return StepDef{}, nodeErr(n, "a step is a mapping of id, title, what it runs, inputs and after")
+		return StepDef{}, nodeErr(n, "a step is a mapping of id, title, its carrier, inputs and after")
 	}
 	s := StepDef{}
-	err := eachPair(n, stepKeys, "a step", func(key string, v *yaml.Node) error {
+	known := stepKeys
+	if legacy {
+		known = append(slices.Clone(stepKeys), carrierKeys...)
+	} else {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; slices.Contains(carrierKeys, k.Value) {
+				return StepDef{}, nodeErr(k, "a step's %s is said under its carrier: write carrier: {%s: ...}", k.Value, k.Value)
+			}
+		}
+	}
+	err := eachPair(n, known, "a step", func(key string, v *yaml.Node) error {
+		if slices.Contains(carrierKeys, key) {
+			return readCarrier(&s.Carrier, key, v)
+		}
 		switch key {
 		case "id":
 			return v.Decode(&s.ID)
 		case "title":
 			return v.Decode(&s.Title)
-		case "script":
-			return v.Decode(&s.Script)
-		case "capability":
-			return v.Decode(&s.Capability)
-		case "agent":
-			return v.Decode(&s.Agent)
-		case "goal":
-			return v.Decode(&s.Goal)
-		case "workflow":
-			return v.Decode(&s.Workflow)
-		case "flow":
-			return v.Decode(&s.Flow)
+		case "carrier":
+			if v.Kind != yaml.MappingNode {
+				return nodeErr(v, "a step's carrier is a mapping of one of script, agent with goal, capability, workflow, flow or station")
+			}
+			return eachPair(v, carrierKeys, "a step's carrier", func(k string, cv *yaml.Node) error {
+				return readCarrier(&s.Carrier, k, cv)
+			})
 		case "forEach":
 			if v.Kind == yaml.MappingNode {
 				e := &Each{}
@@ -418,20 +484,14 @@ func readStepDef(n *yaml.Node) (StepDef, error) {
 				return nil
 			}
 			return v.Decode(&s.ForEach)
-		case "station":
-			return v.Decode(&s.Station)
 		case "follows":
 			return v.Decode(&s.Follows)
 		case "accepts":
 			return v.Decode(&s.Accepts)
 		case "requires":
 			return v.Decode(&s.Requires)
-		case "guidance":
-			return v.Decode(&s.Guidance)
 		case "show":
 			return decodeAny(v, &s.Show)
-		case "output":
-			return decodeAny(v, &s.Output)
 		case "key":
 			return v.Decode(&s.Key)
 		case "else":
@@ -630,6 +690,7 @@ func nodeErr(n *yaml.Node, format string, args ...any) error {
 // inputs and step inputs in the order they were declared.
 func (d *Definition) Render() string {
 	doc := mapping()
+	put(doc, "kind", scalar(ContributionKind))
 	put(doc, "title", scalar(d.Title))
 	if d.Description != "" {
 		put(doc, "description", scalar(d.Description))
@@ -667,8 +728,10 @@ func (d *Definition) Render() string {
 		if s.Title != "" {
 			put(sn, "title", scalar(s.Title))
 		}
-		for _, kv := range [][2]string{{"script", s.Script}, {"capability", s.Capability}, {"agent", s.Agent},
-			{"goal", s.Goal}, {"workflow", s.Workflow}, {"flow", s.Flow}, {"station", s.Station}, {"follows", s.Follows}, {"forEach", s.ForEach}, {"key", s.Key}} {
+		if c := carrierNode(s.Carrier); c != nil {
+			put(sn, "carrier", c)
+		}
+		for _, kv := range [][2]string{{"follows", s.Follows}, {"forEach", s.ForEach}, {"key", s.Key}} {
 			if kv[1] != "" {
 				put(sn, kv[0], scalar(kv[1]))
 			}
@@ -744,16 +807,6 @@ func (d *Definition) Render() string {
 		if len(s.Show) > 0 {
 			put(sn, "show", flowNode(s.Show))
 		}
-		if len(s.Guidance) > 0 {
-			g := &yaml.Node{Kind: yaml.SequenceNode}
-			for _, line := range s.Guidance {
-				g.Content = append(g.Content, scalar(line))
-			}
-			put(sn, "guidance", g)
-		}
-		if len(s.Output) > 0 {
-			put(sn, "output", flowNode(s.Output))
-		}
 		steps.Content = append(steps.Content, sn)
 	}
 	if len(steps.Content) == 0 {
@@ -766,6 +819,35 @@ func (d *Definition) Render() string {
 	_ = enc.Encode(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{doc}})
 	_ = enc.Close()
 	return buf.String()
+}
+
+// carrierNode writes a step's carrier: on one line when it names one
+// thing, and as a mapping when it is an agent's goal.
+func carrierNode(c Carrier) *yaml.Node {
+	m := mapping()
+	for _, kv := range [][2]string{{"script", c.Script}, {"capability", c.Capability}, {"workflow", c.Workflow},
+		{"flow", c.Flow}, {"station", c.Station}, {"agent", c.Agent}, {"goal", c.Goal}} {
+		if kv[1] != "" {
+			put(m, kv[0], scalar(kv[1]))
+		}
+	}
+	if len(c.Guidance) > 0 {
+		g := &yaml.Node{Kind: yaml.SequenceNode}
+		for _, line := range c.Guidance {
+			g.Content = append(g.Content, scalar(line))
+		}
+		put(m, "guidance", g)
+	}
+	if len(c.Output) > 0 {
+		put(m, "output", flowNode(c.Output))
+	}
+	if len(m.Content) == 0 {
+		return nil
+	}
+	if c.Kind() != RunAgent {
+		m.Style = yaml.FlowStyle
+	}
+	return m
 }
 
 func inputNode(in Input) *yaml.Node {

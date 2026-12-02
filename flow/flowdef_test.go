@@ -8,7 +8,8 @@ import (
 	"github.com/craggy-io/agent-sdk/flow"
 )
 
-const researchReview = `title: Research review
+const researchReview = `kind: core.flow@1
+title: Research review
 description: Rank candidates, investigate each, a person reviews each, verify what they let through.
 inputs:
   candidates: {type: json, label: Candidates}
@@ -19,11 +20,11 @@ limits: {usd: 5, minutes: 60}
 steps:
   - id: rank
     title: Rank the candidates
-    script: steps/rank.star
+    carrier: {script: steps/rank.star}
     inputs: {candidates: input.candidates}
   - id: investigate
     title: Investigate each
-    script: steps/investigate.star
+    carrier: {script: steps/investigate.star}
     forEach: rank
     key: id
     inputs: {candidate: item}
@@ -31,7 +32,7 @@ steps:
       - {at: before-done, when: {decision: person}, else: wait}
   - id: verify
     title: Verify each one let through
-    capability: research.verify@1
+    carrier: {capability: research.verify@1}
     forEach: investigate
     inputs: {evidence: item}
     with: {strict: true}
@@ -85,8 +86,8 @@ func TestAFlowReadsAndRendersItsControl(t *testing.T) {
 // What a flow says wrong of its control is a problem at its step.
 func TestAFlowsControlIsChecked(t *testing.T) {
 	cases := []struct{ from, to, want string }{
-		{"    capability: research.verify@1\n", "", "says what runs it"},
-		{"    capability: research.verify@1\n", "    capability: research.verify@1\n    workflow: other\n", "is run by one of"},
+		{"    carrier: {capability: research.verify@1}\n", "", "says its carrier"},
+		{"{capability: research.verify@1}", "{capability: research.verify@1, workflow: other}", "has one carrier"},
 		{"forEach: investigate", "forEach: nowhere", "isn't another step"},
 		{"key: id", "", ""},
 		{"    forEach: rank\n    key: id\n", "", "takes candidate from the item"},
@@ -142,6 +143,43 @@ func TestAPipelineIsUpgradedOnce(t *testing.T) {
 	}
 }
 
+// A flow.yaml written before the common form, with no kind and each step's
+// carrier beside its other fields, is refused with what to write instead,
+// and Upgrade rewrites it once: kind first, each carrier under carrier.
+func TestAFlowInTheOldSpellingIsUpgradedOnce(t *testing.T) {
+	old := flow.Bundle{
+		flow.DefinitionFile: "title: Old\nsteps:\n  - id: a\n    script: steps/a.star\n  - id: b\n    agent: helper\n    goal: Say it.\n    guidance: [Briefly.]\n    after: [a]\n",
+		"steps/a.star":      "def run(ctx):\n    return 1\n",
+	}
+	if _, err := old.Definition(); err == nil || !strings.Contains(err.Error(), "under its carrier") {
+		t.Fatalf("read: %v", err)
+	}
+	if !flow.IsLegacy(old) {
+		t.Fatal("the old spelling isn't legacy")
+	}
+	up, note, err := flow.Upgrade(old)
+	if err != nil || note == "" || flow.IsLegacy(up) {
+		t.Fatalf("%q %v", note, err)
+	}
+	d, err := up.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := d.Step("a"), d.Step("b"); a.Carrier.Script != "steps/a.star" || b.Carrier.Agent != "helper" || b.Carrier.Goal != "Say it." || len(b.Carrier.Guidance) != 1 {
+		t.Fatalf("steps: %+v %+v", a, b)
+	}
+	if !strings.HasPrefix(up[flow.DefinitionFile], "kind: core.flow@1\n") || !strings.Contains(up[flow.DefinitionFile], "carrier: {script: steps/a.star}") {
+		t.Fatalf("rendered:\n%s", up[flow.DefinitionFile])
+	}
+	if again, note, err := flow.Upgrade(up); err != nil || note != "" || again.Digest() != up.Digest() {
+		t.Fatalf("again: %q %v", note, err)
+	}
+	noKind := flow.Bundle{flow.DefinitionFile: "title: x\nsteps: []\n"}
+	if _, err := noKind.Definition(); err == nil || !strings.Contains(err.Error(), "kind: core.flow@1") {
+		t.Fatalf("no kind: %v", err)
+	}
+}
+
 // Removing a step takes the outputs it answered with it; renaming one
 // follows through what repeats over it and the flow's outputs.
 func TestEditsKeepAFlowsWiringWhole(t *testing.T) {
@@ -192,7 +230,7 @@ func TestAFlowOverTheLabReadsAndChecks(t *testing.T) {
 	if err != nil || again.Render() != d.Render() {
 		t.Fatalf("not stable: %v\n%s", err, d.Render())
 	}
-	if len(d.Takes) != 1 || d.Version != 7 || len(d.Step("research").Guidance) != 3 {
+	if len(d.Takes) != 1 || d.Version != 7 || len(d.Step("research").Carrier.Guidance) != 3 {
 		t.Fatalf("flow: %+v", d)
 	}
 }

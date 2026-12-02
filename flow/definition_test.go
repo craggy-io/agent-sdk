@@ -15,20 +15,21 @@ import (
 // listed first, but it takes the collection's output, so it runs second.
 func evidence() flow.Bundle {
 	return flow.Bundle{
-		flow.DefinitionFile: `title: Evidence review
+		flow.DefinitionFile: `kind: core.flow@1
+title: Evidence review
 inputs:
   component: {type: text, label: Component, default: HTTP parser}
 requires: [core.packs.write@1]
 steps:
   - id: summarize
     title: Summarize evidence
-    script: steps/summarize.star
+    carrier: {script: steps/summarize.star}
     inputs:
       evidence: collect
       where: collect.component
   - id: collect
     title: Collect evidence
-    script: steps/collect.star
+    carrier: {script: steps/collect.star}
     inputs:
       component: input.component
 `,
@@ -71,7 +72,7 @@ func TestADefinitionRunsItsStepsInTheOrderItsWiringNeeds(t *testing.T) {
 	}
 	// after orders steps that take nothing from each other.
 	b["steps/first.star"] = "def run(ctx):\n    return None\n"
-	b[flow.DefinitionFile] += "  - id: first\n    script: steps/first.star\n"
+	b[flow.DefinitionFile] += "  - id: first\n    carrier: {script: steps/first.star}\n"
 	b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], "    inputs:\n      component: input.component\n", "    inputs:\n      component: input.component\n    after: [first]\n", 1)
 	_, events, _ = run(t, b, map[string]any{"component": "x"}, func(called) any { return map[string]any{} })
 	order = nil
@@ -193,7 +194,7 @@ func TestEditsChangeTheDefinitionOrOneScript(t *testing.T) {
 		t.Fatalf("source edit: %v", err)
 	}
 	// A step written into the source starts with a script from the template.
-	grown := good + "  - id: publish\n    script: steps/publish.star\n    inputs: {summary: summarize}\n"
+	grown := good + "  - id: publish\n    carrier: {script: steps/publish.star}\n    inputs: {summary: summarize}\n"
 	src, summary, err = flow.Apply(b, []flow.Op{{Op: "file", Path: flow.DefinitionFile, Text: &grown}})
 	if err != nil || !strings.Contains(src["steps/publish.star"], `summary = ctx["inputs"]["summary"]`) || summary != "Rewrote flow.yaml, wrote steps/publish.star" {
 		t.Fatalf("source with a new step: %q, %v", summary, err)
@@ -301,7 +302,7 @@ def run(ctx):
 			t.Errorf("%s: upgraded: %q %v", name, note, err)
 		}
 		d, err := up.Definition()
-		if err != nil || len(d.Steps) != 1 || d.Steps[0].Script != flow.ProgramScript || d.Outputs["result"] != "program" {
+		if err != nil || len(d.Steps) != 1 || d.Steps[0].Carrier.Script != flow.ProgramScript || d.Outputs["result"] != "program" {
 			t.Errorf("%s: the upgraded flow: %v", name, err)
 		}
 		if _, ok := up[flow.FileName]; ok || flow.IsLegacy(up) {

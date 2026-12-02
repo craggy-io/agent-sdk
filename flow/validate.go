@@ -223,32 +223,32 @@ func (v *validator) definition() {
 		if s.Kind() != RunScript {
 			continue
 		}
-		if err := checkScriptPath(s.Script); err != nil {
+		if err := checkScriptPath(s.Carrier.Script); err != nil {
 			v.add(DefinitionFile, s.ID, "%v", err)
 			continue
 		}
-		text, ok := v.b[s.Script]
+		text, ok := v.b[s.Carrier.Script]
 		if !ok {
 			if !v.env.SourceOnly {
-				v.add(DefinitionFile, s.ID, "its script %s doesn't exist", s.Script)
+				v.add(DefinitionFile, s.ID, "its script %s doesn't exist", s.Carrier.Script)
 			}
 			continue
 		}
-		hasRun, names, err := scriptNames(s.Script, text)
+		hasRun, names, err := scriptNames(s.Carrier.Script, text)
 		if err != nil {
-			v.add(s.Script, s.ID, "%v", err)
+			v.add(s.Carrier.Script, s.ID, "%v", err)
 			continue
 		}
 		if !hasRun {
-			v.add(s.Script, s.ID, "a step's script defines run(ctx), which does its work and returns its output")
+			v.add(s.Carrier.Script, s.ID, "a step's script defines run(ctx), which does its work and returns its output")
 		}
-		for _, c := range ScriptCalls(s.Script, text) {
+		for _, c := range ScriptCalls(s.Carrier.Script, text) {
 			if !v.required[c] {
-				v.add(s.Script, s.ID, "calls %s: add it to requires", c)
+				v.add(s.Carrier.Script, s.ID, "calls %s: add it to requires", c)
 				v.required[c] = true
 			}
 		}
-		fs, ok := ScriptStep(s.Script, text)
+		fs, ok := ScriptStep(s.Carrier.Script, text)
 		if !ok {
 			continue
 		}
@@ -257,7 +257,7 @@ func (v *validator) definition() {
 			taken[name] = true
 		}
 		fnOK := func(r Ref) bool { return names[string(r)] }
-		v.steps(s.Script, h, []*Step{fs}, taken, false, fnOK, "fn must name a function the script defines or loads")
+		v.steps(s.Carrier.Script, h, []*Step{fs}, taken, false, fnOK, "fn must name a function the script defines or loads")
 		flowSteps = append(flowSteps, fs)
 	}
 	v.datasets(DefinitionFile, flowSteps)
@@ -267,7 +267,7 @@ var (
 	capRefRE  = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+(@[1-9][0-9]*)?$`)
 	flowRefRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]*(@[A-Za-z0-9:._-]+)?$`)
 	wfNameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
-	stationRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]{0,62}$`)
+	stationRE = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9-]{0,62}(@[A-Za-z0-9:._-]+)?$`)
 	typeRE    = regexp.MustCompile(`^[a-z][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_-]+)*(@[1-9][0-9]*)?$`)
 	elses     = []string{"wait", "skip", "fail", "ask"}
 )
@@ -278,27 +278,27 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 	f := DefinitionFile
 	for _, s := range d.Steps {
 		set := 0
-		for _, x := range []string{s.Script, s.Capability, s.Workflow, s.Flow} {
+		for _, x := range []string{s.Carrier.Script, s.Carrier.Capability, s.Carrier.Workflow, s.Carrier.Flow} {
 			if x != "" {
 				set++
 			}
 		}
-		if s.Agent != "" || s.Goal != "" {
+		if s.Carrier.Agent != "" || s.Carrier.Goal != "" {
 			set++
 		}
-		if s.Station != "" {
+		if s.Carrier.Station != "" {
 			set++
 		}
 		switch {
 		case set == 0:
-			v.add(f, s.ID, "says what runs it: a script, a capability, an agent's goal, a workflow, a flow or a station")
+			v.add(f, s.ID, "says its carrier: a script, a capability, an agent's goal, a workflow, a flow or a station")
 			continue
 		case set > 1:
-			v.add(f, s.ID, "is run by one of script, capability, agent (with its goal), workflow, flow or station")
+			v.add(f, s.ID, "has one carrier: script, capability, agent (with its goal), workflow, flow or station")
 			continue
 		}
-		if (len(s.Guidance) > 0 || len(s.Output) > 0) && s.Kind() != RunAgent {
-			v.add(f, s.ID, "guidance and output are an agent step's")
+		if (len(s.Carrier.Guidance) > 0 || len(s.Carrier.Output) > 0) && s.Kind() != RunAgent {
+			v.add(f, s.ID, "guidance and output are an agent carrier's")
 		}
 		for _, t := range append(append([]string{}, s.Accepts...), s.Emits...) {
 			if !typeRE.MatchString(t) {
@@ -316,33 +316,33 @@ func (v *validator) control(d *Definition, ids map[string]bool) {
 		}
 		switch kind {
 		case RunCapability:
-			if !capRefRE.MatchString(s.Capability) {
-				v.add(f, s.ID, "%q is not a capability: <namespace>.<name>[@<version>]", s.Capability)
-			} else if v.env.Capability != nil && !v.env.Capability(s.Capability) {
-				v.add(f, s.ID, "calls %s, which %s doesn't offer", s.Capability, v.host)
+			if !capRefRE.MatchString(s.Carrier.Capability) {
+				v.add(f, s.ID, "%q is not a capability: <namespace>.<name>[@<version>]", s.Carrier.Capability)
+			} else if v.env.Capability != nil && !v.env.Capability(s.Carrier.Capability) {
+				v.add(f, s.ID, "calls %s, which %s doesn't offer", s.Carrier.Capability, v.host)
 			}
 		case RunWorkflow:
-			if !wfNameRE.MatchString(s.Workflow) {
-				v.add(f, s.ID, "%q is not a workflow's name", s.Workflow)
-			} else if v.env.Workflow != nil && !v.env.Workflow(s.Workflow) {
-				v.add(f, s.ID, "runs the workflow %s, which isn't installed", s.Workflow)
+			if !wfNameRE.MatchString(s.Carrier.Workflow) {
+				v.add(f, s.ID, "%q is not a workflow's name", s.Carrier.Workflow)
+			} else if v.env.Workflow != nil && !v.env.Workflow(s.Carrier.Workflow) {
+				v.add(f, s.ID, "runs the workflow %s, which isn't installed", s.Carrier.Workflow)
 			}
 		case RunFlow:
-			if !flowRefRE.MatchString(s.Flow) {
-				v.add(f, s.ID, "%q is not a flow: <bundle>/<id>, pinned with @<digest>", s.Flow)
-			} else if v.env.Flow != nil && !v.env.Flow(s.Flow) {
-				v.add(f, s.ID, "calls the flow %s, which isn't installed", s.Flow)
+			if !flowRefRE.MatchString(s.Carrier.Flow) {
+				v.add(f, s.ID, "%q is not a flow: <bundle>/<id>, pinned with @<digest>", s.Carrier.Flow)
+			} else if v.env.Flow != nil && !v.env.Flow(s.Carrier.Flow) {
+				v.add(f, s.ID, "calls the flow %s, which isn't installed", s.Carrier.Flow)
 			}
 		case RunStation:
-			if !stationRE.MatchString(s.Station) {
-				v.add(f, s.ID, "%q is not a station: <station> or <bundle>/<station>", s.Station)
+			if !stationRE.MatchString(s.Carrier.Station) {
+				v.add(f, s.ID, "%q is not a station: <station>, <bundle>/<station> or lab/<name>", s.Carrier.Station)
 			}
 		case RunAgent:
-			if strings.TrimSpace(s.Goal) == "" {
+			if strings.TrimSpace(s.Carrier.Goal) == "" {
 				v.add(f, s.ID, "an agent step says its goal")
 			}
-			if s.Agent != "" && v.env.Agent != nil && !v.env.Agent(s.Agent) {
-				v.add(f, s.ID, "names the agent %s, which isn't installed", s.Agent)
+			if s.Carrier.Agent != "" && v.env.Agent != nil && !v.env.Agent(s.Carrier.Agent) {
+				v.add(f, s.ID, "names the agent %s, which isn't installed", s.Carrier.Agent)
 			}
 		}
 		if s.Follows != "" && (!ids[s.Follows] || s.Follows == s.ID) {
