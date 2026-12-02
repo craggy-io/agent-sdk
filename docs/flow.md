@@ -127,9 +127,13 @@ t := flow.Translate(legacy)               // pipeline.star to pipeline.yaml and 
 
 - A script defines `run(ctx)`. `ctx["inputs"]` holds what its step takes,
   `ctx["files"]` the bundle's files (not `testdata/`), `ctx["mode"]` the
-  run's mode and `ctx["step"]` its id. What `run` returns is the step's
+  run's mode and `ctx["step"]` its id; the Craggy Harness adds
+  `ctx["lab"]`, the lab it runs in. What `run` returns is the step's
   output, which later steps take by the step's id. It calls capabilities
-  with `call(ref, **args)` over what the pipeline requires.
+  with `call(ref, **args)` over what the pipeline requires. In a lab that
+  enables Lab Scripts it also has the `lab` module a Lab Script has
+  (`lab.read`, `lab.emit_text` and the rest), its reads and emits kept as
+  a run of their own with their lineage.
 - A script may do its work with one flow step of the library:
   `return flow.step(ctx, flow.<kind>(...))` runs that step over what its
   step takes, the variables it reads being the names in `inputs`. A For
