@@ -559,11 +559,25 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 			}
 		}
 		if err := jschema.Validate(s.value, raw); err != nil {
-			return nil, "value doesn't match the schema: " + err.Error()
+			problem := "value doesn't match the schema: " + err.Error()
+			if json.Unmarshal(raw, &text) == nil {
+				// Said back to the model, so it sees what it wrote.
+				problem += fmt.Sprintf(" (it is a string beginning %q)", clip(text, 160))
+			}
+			return nil, problem
 		}
 		return raw, ""
 	}
 	return nil, "the kind is unknown"
+}
+
+// clip is s cut to at most n runes, with an ellipsis when it was cut.
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 // number reads a JSON number, or a string holding one.
