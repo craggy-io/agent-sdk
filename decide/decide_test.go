@@ -37,6 +37,7 @@ func TestKinds(t *testing.T) {
 		{"rank", decide.Request{Kind: decide.Rank, Question: "Best?", Options: decide.Values("x", "y")}, `{"value":["y","x"],"confidence":0.6}`, `["y","x"]`},
 		{"extract", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, `{"value":{"name":"Ada"},"confidence":0.8}`, `{"name":"Ada"}`},
 		{"extract double-encoded", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, `{"value":"{\"name\":\"Ada\"}","confidence":0.8}`, `{"name":"Ada"}`},
+		{"extract left open", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}}},"required":["names"]}`)}, `{"value":"{\"names\":[\"Ada\"]","confidence":0.8}`, `{"names":["Ada"]}`},
 		{"extract escaped once", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, `{"value":"{\n  \"name\": \"Ada\nLovelace\"\n}","confidence":0.8}`, "{\n  \"name\": \"Ada\\nLovelace\"\n}"},
 	}
 	for _, c := range cases {

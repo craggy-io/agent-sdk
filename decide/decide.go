@@ -556,7 +556,7 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 		if json.Unmarshal(raw, &text) == nil {
 			// Escaped once only, its newlines come out raw inside the
 			// inner strings: escape them there before reading it.
-			inner := json.RawMessage(escapeInStrings(strings.TrimSpace(text)))
+			inner := json.RawMessage(closeOpen(escapeInStrings(strings.TrimSpace(text))))
 			if json.Valid(inner) && jschema.Validate(s.value, inner) == nil {
 				raw = inner
 			}
@@ -565,7 +565,7 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 			problem := "value doesn't match the schema: " + err.Error()
 			if json.Unmarshal(raw, &text) == nil {
 				// Said back to the model, so it sees what it wrote.
-				inner := json.RawMessage(escapeInStrings(strings.TrimSpace(text)))
+				inner := json.RawMessage(closeOpen(escapeInStrings(strings.TrimSpace(text))))
 				switch {
 				case !json.Valid(inner):
 					problem += fmt.Sprintf(" (it is a string of %d characters that isn't JSON, ending %q)", len(text), tail(text, 120))
@@ -609,6 +609,45 @@ func escapeInStrings(s string) string {
 			continue
 		}
 		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// closeOpen closes the objects and arrays a JSON text left open at its
+// end, as a model that writes a long object inside a string may, and
+// gives back any other text as it is.
+func closeOpen(s string) string {
+	var open []rune
+	in, esc := false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = false
+		case in && r == '\\':
+			esc = true
+		case r == '"':
+			in = !in
+		case in:
+		case r == '{' || r == '[':
+			open = append(open, r)
+		case r == '}' || r == ']':
+			if len(open) == 0 {
+				return s
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	if in || len(open) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.WriteString(s)
+	for i := len(open) - 1; i >= 0; i-- {
+		if open[i] == '{' {
+			b.WriteByte('}')
+		} else {
+			b.WriteByte(']')
+		}
 	}
 	return b.String()
 }
