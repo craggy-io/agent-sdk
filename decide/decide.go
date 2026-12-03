@@ -554,7 +554,10 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 		// arguments, as it may a list of choices: read the object inside.
 		var text string
 		if json.Unmarshal(raw, &text) == nil {
-			if inner := json.RawMessage(strings.TrimSpace(text)); json.Valid(inner) && jschema.Validate(s.value, inner) == nil {
+			// Escaped once only, its newlines come out raw inside the
+			// inner strings: escape them there before reading it.
+			inner := json.RawMessage(escapeInStrings(strings.TrimSpace(text)))
+			if json.Valid(inner) && jschema.Validate(s.value, inner) == nil {
 				raw = inner
 			}
 		}
@@ -562,13 +565,52 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 			problem := "value doesn't match the schema: " + err.Error()
 			if json.Unmarshal(raw, &text) == nil {
 				// Said back to the model, so it sees what it wrote.
-				problem += fmt.Sprintf(" (it is a string beginning %q)", clip(text, 160))
+				inner := json.RawMessage(escapeInStrings(strings.TrimSpace(text)))
+				switch {
+				case !json.Valid(inner):
+					problem += fmt.Sprintf(" (it is a string of %d characters that isn't JSON, ending %q)", len(text), tail(text, 120))
+				default:
+					if err := jschema.Validate(s.value, inner); err != nil {
+						problem += " (it is a string holding JSON that doesn't fit either: " + err.Error() + ")"
+					}
+				}
 			}
 			return nil, problem
 		}
 		return raw, ""
 	}
 	return nil, "the kind is unknown"
+}
+
+// escapeInStrings escapes the control characters that stand raw inside
+// the string literals of a JSON text, and leaves the rest as it is.
+func escapeInStrings(s string) string {
+	var b strings.Builder
+	in, esc := false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = false
+		case in && r == '\\':
+			esc = true
+		case r == '"':
+			in = !in
+		case in && r < 0x20:
+			switch r {
+			case '\n':
+				b.WriteString(`\n`)
+			case '\r':
+				b.WriteString(`\r`)
+			case '\t':
+				b.WriteString(`\t`)
+			default:
+				fmt.Fprintf(&b, `\u%04x`, r)
+			}
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // clip is s cut to at most n runes, with an ellipsis when it was cut.
@@ -578,6 +620,15 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// tail is the last n runes of s, after an ellipsis when it was cut.
+func tail(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return "…" + string(r[len(r)-n:])
 }
 
 // number reads a JSON number, or a string holding one.
