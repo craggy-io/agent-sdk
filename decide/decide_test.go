@@ -36,6 +36,7 @@ func TestKinds(t *testing.T) {
 		{"score as string", decide.Request{Kind: decide.Score, Question: "Stars?", Min: f(1), Max: f(5), Integer: true}, `{"value":"4","confidence":0.7}`, `4`},
 		{"rank", decide.Request{Kind: decide.Rank, Question: "Best?", Options: decide.Values("x", "y")}, `{"value":["y","x"],"confidence":0.6}`, `["y","x"]`},
 		{"extract", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, `{"value":{"name":"Ada"},"confidence":0.8}`, `{"name":"Ada"}`},
+		{"extract double-encoded", decide.Request{Kind: decide.Extract, Question: "Who?", Schema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, `{"value":"{\"name\":\"Ada\"}","confidence":0.8}`, `{"name":"Ada"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

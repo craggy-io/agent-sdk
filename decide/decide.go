@@ -550,6 +550,14 @@ func fit(raw json.RawMessage, req Request, s shape) (json.RawMessage, string) {
 		}
 		return mustJSON(f), ""
 	case Extract:
+		// A model may write a large object as a JSON string in its
+		// arguments, as it may a list of choices: read the object inside.
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			if inner := json.RawMessage(strings.TrimSpace(text)); json.Valid(inner) && jschema.Validate(s.value, inner) == nil {
+				raw = inner
+			}
+		}
 		if err := jschema.Validate(s.value, raw); err != nil {
 			return nil, "value doesn't match the schema: " + err.Error()
 		}
