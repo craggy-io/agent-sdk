@@ -80,3 +80,20 @@ func (c *Client) fetchModelsLocked(ctx context.Context) error {
 	c.models = out
 	return nil
 }
+
+// List returns every model the server lists (GET /models), from the same
+// cache Model fills.
+func (c *Client) List(ctx context.Context) ([]model.ModelInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.models == nil {
+		if err := c.fetchModelsLocked(ctx); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]model.ModelInfo, 0, len(c.models))
+	for _, m := range c.models {
+		out = append(out, m)
+	}
+	return out, nil
+}
