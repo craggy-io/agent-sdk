@@ -36,6 +36,10 @@ type Client struct {
 	HTTPClient *http.Client
 	// IdleTimeout overrides DefaultIdleTimeout when a request carries none.
 	IdleTimeout time.Duration
+	// Rewrite, when set, rewrites each request body before it is sent:
+	// how a server that speaks the same streaming API with a different
+	// dialect of request (OpenAI's) is reached through this client.
+	Rewrite func(body []byte) ([]byte, error)
 
 	mu     sync.Mutex
 	models map[string]model.ModelInfo // Model() cache, filled once per client
@@ -112,6 +116,11 @@ func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(mod
 	body, err := BuildRequestBody(req)
 	if err != nil {
 		return model.Response{}, err
+	}
+	if c.Rewrite != nil {
+		if body, err = c.Rewrite(body); err != nil {
+			return model.Response{}, err
+		}
 	}
 	idle := req.IdleTimeout
 	if idle <= 0 {
