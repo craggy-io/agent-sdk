@@ -56,9 +56,12 @@ capability-services (`arch_test.go` enforces the list).
 1. Provider: `openrouter.New(key)`, `anthropic.New(key)` (the Claude API
    through Anthropic's Go SDK; model IDs are Claude's own, `anthropic.Normalize`
    turns OpenRouter's into them), `openai.New(key)` (Chat Completions: the
-   openrouter client with its body rewritten by `openai.Rewrite`), or any
-   `model.Provider`; tests use `agenttest.NewScripted(...)`. Only OpenRouter
-   reports a cost; a host prices the others' usage itself.
+   openrouter client with its body rewritten by `openai.Rewrite`),
+   `ollama.New(key)` (Ollama Cloud, the same way; `ollama.Cost` prices a
+   request from ollama.com/pricing, and `ollama.ReadBalance` reads the
+   account's credit), or any `model.Provider`; tests use
+   `agenttest.NewScripted(...)`. Only OpenRouter reports a cost; a host
+   prices the others' usage itself.
 2. Trace sink: `trace/memory.New()` for tests, the SQLite sink in
    `adapters/tracesqlite` for durable runs. One writer owns a sink; close it
    after the host.
