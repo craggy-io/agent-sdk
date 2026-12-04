@@ -61,6 +61,11 @@ type ExecSpec struct {
 	// definition carries (agentdef.Resolved.AttachSkills). Like Fills they
 	// apply to this agent only.
 	Skills []agentdef.Skill
+	// Agents are transient agent definitions available only to this run tree
+	// (e.g. trial-added specialist agents that this agent may delegate to).
+	// They never mutate the host's definition loader and inherit down through
+	// delegation.
+	Agents []*agentdef.Definition
 	// Cast, for a chat workflow, says which installed agents play its
 	// roles this turn: by role, the agents in its seats, in order. A role
 	// left out is played as the workflow declares (agentdef.Role).
@@ -130,6 +135,20 @@ func WithFills(fills ...agentdef.Fill) RunOption {
 // (ExecSpec.Skills).
 func WithSkills(skills ...agentdef.Skill) RunOption {
 	return func(e *ExecSpec) { e.Skills = append([]agentdef.Skill(nil), skills...) }
+}
+
+// WithAgents provides transient agent definitions scoped strictly to this run
+// tree so the agent (and its delegates) can resolve and delegate to them by
+// name without mutating the shared definition loader.
+func WithAgents(defs ...*agentdef.Definition) RunOption {
+	return func(e *ExecSpec) {
+		for _, d := range defs {
+			if d != nil && d.Name != "" {
+				cp := *d
+				e.Agents = append(e.Agents, &cp)
+			}
+		}
+	}
 }
 
 // WithCast says, for a chat workflow's turn, which installed agents play
@@ -209,6 +228,7 @@ type nodeCtx struct {
 	address     string // agent_send address; "" for an ephemeral node
 	inbox       string // mailbox target
 	awaits      *awaitSet
+	extraAgents map[string]*agentdef.Definition
 }
 
 // rootNodeCtx is the lineage root of a new run started by the root caller.
@@ -427,7 +447,8 @@ func (s *Host) execNode(ctx context.Context, parent *nodeCtx, spec ExecSpec, top
 			fmt.Errorf("host: depth cap %d exceeded", run.cfg.Limits.Depth)
 	}
 
-	resolved, err := s.resolveNode(ctx, spec)
+	extraAgents := mergeExtraAgents(parent.extraAgents, spec.Agents)
+	resolved, err := s.resolveNode(ctx, spec, extraAgents)
 	if err != nil {
 		return Result{}, err
 	}
@@ -517,6 +538,7 @@ func (s *Host) execNode(ctx context.Context, parent *nodeCtx, spec ExecSpec, top
 		layers: layers, handleID: spec.handleID,
 		slot: &slotRef{sem: run.sem},
 		conv: conv, address: address, inbox: mailTarget, awaits: newAwaitSet(),
+		extraAgents: extraAgents,
 	}
 	nodeCtxVal := withNodeCtx(ctx, nc)
 

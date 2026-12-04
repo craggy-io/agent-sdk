@@ -118,7 +118,24 @@ func (s *Host) WithWorkflow(_ flowbridge.Engine, ctx context.Context, name, id s
 	})
 }
 
-func (s *Host) resolveNode(ctx context.Context, spec ExecSpec) (*agentdef.Resolved, error) {
+func mergeExtraAgents(base map[string]*agentdef.Definition, more []*agentdef.Definition) map[string]*agentdef.Definition {
+	if len(base) == 0 && len(more) == 0 {
+		return nil
+	}
+	out := make(map[string]*agentdef.Definition, len(base)+len(more))
+	for k, v := range base {
+		out[k] = v
+	}
+	for _, d := range more {
+		if d != nil && d.Name != "" {
+			cp := *d
+			out[d.Name] = &cp
+		}
+	}
+	return out
+}
+
+func (s *Host) resolveNode(ctx context.Context, spec ExecSpec, extraAgents map[string]*agentdef.Definition) (*agentdef.Resolved, error) {
 	// Resolve the definition (§4).
 	if s.defs == nil {
 		return nil, fmt.Errorf("host: no definition loader")
@@ -135,6 +152,8 @@ func (s *Host) resolveNode(ctx context.Context, spec ExecSpec) (*agentdef.Resolv
 	var err error
 	if spec.Def != nil {
 		resolved, err = s.defs.ResolveDynamicFilled(*spec.Def, spec.Vars, spec.Fills)
+	} else if def, ok := extraAgents[spec.Name]; ok && def != nil {
+		resolved, err = s.defs.ResolveDynamicFilled(*def, spec.Vars, spec.Fills)
 	} else if spec.DefinitionCatalog != nil {
 		resolved, err = agentdef.ResolveIn(spec.DefinitionCatalog, spec.Name, spec.Vars, spec.Fills)
 	} else {

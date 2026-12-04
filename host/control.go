@@ -290,7 +290,8 @@ func (s *Host) execInFreshRun(ctx context.Context, parent *nodeCtx, spec ExecSpe
 		depth: parent.depth, caller: parent.caller, owner: parent.owner,
 		view: parent.view, delegates: parent.delegates, group: parent.group, workflows: parent.workflows,
 		groupThread: parent.groupThread, layers: parent.layers, handleID: parent.handleID, conv: parent.conv,
-		address: parent.address, inbox: parent.inbox, awaits: newAwaitSet()}
+		address: parent.address, inbox: parent.inbox, awaits: newAwaitSet(),
+		extraAgents: parent.extraAgents}
 	ctx = withNodeCtx(ctx, p)
 	_ = s.emit(ctx, trace.Event{Type: "run.start", RunID: run.id,
 		Data: mustJSON(map[string]any{"workflow": "agent-wake", "agent": specName(spec), "handle": spec.handleID})})
