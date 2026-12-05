@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.starlark.net/resolve"
+	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 )
 
 // Env is what validation checks a pipeline against: the host it will run
@@ -83,6 +86,9 @@ func Validate(b Bundle, env Env) []Problem {
 		}
 		if !strings.HasSuffix(p, ".star") {
 			continue
+		}
+		if msg := compileProblem(p, b[p]); msg != "" {
+			v.add(p, "", "%s", msg)
 		}
 		code := stripComments(b[p])
 		for i, re := range forbid {
@@ -773,4 +779,30 @@ func numbers(a, b any) (float64, float64, bool) {
 	x, ok1 := num(a)
 	y, ok2 := num(b)
 	return x, y, ok1 && ok2
+}
+
+// jsonSpellings are JSON's words for Starlark's True, False and None: the
+// one kind of undefined name a check can find without knowing every name the
+// host predeclares for a script.
+var jsonSpellings = map[string]string{"true": "True", "false": "False", "null": "None"}
+
+// compileProblem is what keeps the Starlark file text from loading: a syntax
+// error, or JSON's true, false or null used as a name. "" when it parses.
+func compileProblem(path, text string) string {
+	opts := &syntax.FileOptions{Set: true, While: true, TopLevelControl: true, GlobalReassign: true, Recursion: true}
+	f, err := opts.Parse(path, text, 0)
+	if err != nil {
+		return err.Error()
+	}
+	err = resolve.File(f, func(name string) bool { return jsonSpellings[name] == "" }, starlark.Universe.Has)
+	if errs, ok := err.(resolve.ErrorList); ok && len(errs) > 0 {
+		e := errs[0]
+		for word, want := range jsonSpellings {
+			if strings.HasSuffix(e.Msg, "undefined: "+word) {
+				return fmt.Sprintf("%s: %s (Starlark spells it %s)", e.Pos, e.Msg, want)
+			}
+		}
+		return fmt.Sprintf("%s: %s", e.Pos, e.Msg)
+	}
+	return ""
 }
