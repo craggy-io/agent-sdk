@@ -106,6 +106,10 @@ func TestInvalid(t *testing.T) {
 		{Kind: decide.Score, Question: "?", Min: f(2), Max: f(1)},
 		{Kind: decide.Choices, Question: "?", Options: decide.Values("a"), AtLeast: 2},
 		{Kind: decide.Extract, Question: "?", Schema: json.RawMessage(`{"type":"string"}`)},
+		{Kind: decide.Bool, Question: "?", Temperature: f(-0.1)},
+		{Kind: decide.Bool, Question: "?", Temperature: f(2.5)},
+		{Kind: decide.Bool, Question: "?", TopP: f(0)},
+		{Kind: decide.Bool, Question: "?", TopP: f(1.2)},
 	} {
 		_, err := decide.Decider{Provider: agenttest.NewScripted(), Model: "m"}.Decide(context.Background(), req)
 		if !errors.Is(err, decide.ErrInvalid) {

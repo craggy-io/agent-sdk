@@ -30,6 +30,9 @@ type orBody struct {
 	ParallelToolCalls bool         `json:"parallel_tool_calls,omitempty"`
 	Reasoning         *orReasoning `json:"reasoning,omitempty"`
 	MaxTokens         int          `json:"max_tokens,omitempty"`
+	Temperature       *float64     `json:"temperature,omitempty"`
+	TopP              *float64     `json:"top_p,omitempty"`
+	Seed              *int         `json:"seed,omitempty"`
 	Provider          orProvider   `json:"provider"`
 	SessionID         string       `json:"session_id,omitempty"`
 	Plugins           []orPlugin   `json:"plugins"`
@@ -133,6 +136,9 @@ func BuildBody(p trace.RequestParams, items []model.Item) ([]byte, error) {
 		Model:             p.Model,
 		ParallelToolCalls: p.ParallelToolCalls,
 		MaxTokens:         p.MaxOutputTokens,
+		Temperature:       p.Temperature,
+		TopP:              p.TopP,
+		Seed:              p.Seed,
 		SessionID:         p.SessionID,
 		Provider: orProvider{
 			// §8: require_parameters defaults true so unsupported

@@ -26,8 +26,11 @@ func (s *service) llmCaps() []registry.Capability {
 				Profile         string `json:"profile,omitempty"`
 				Model           string `json:"model,omitempty"`
 				System          string `json:"system,omitempty"`
-				Prompt          string `json:"prompt"`
-				MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+				Prompt          string   `json:"prompt"`
+				MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+				Temperature     *float64 `json:"temperature,omitempty"`
+				TopP            *float64 `json:"top_p,omitempty"`
+				Seed            *int     `json:"seed,omitempty"`
 			}) (struct {
 				Text        string      `json:"text"`
 				Model       string      `json:"model"`
@@ -73,9 +76,20 @@ func (s *service) llmCaps() []registry.Capability {
 					items = append(items, model.Item{Kind: model.KindSystem, Text: in.System})
 				}
 				items = append(items, model.Item{Kind: model.KindUser, Text: in.Prompt})
+				temp, topP, seed := p.Temperature, p.TopP, p.Seed
+				if in.Temperature != nil {
+					temp = in.Temperature
+				}
+				if in.TopP != nil {
+					topP = in.TopP
+				}
+				if in.Seed != nil {
+					seed = in.Seed
+				}
 				resp, err := prov.Sample(ctx, model.Request{
 					Model: modelID, Fallbacks: p.Fallbacks, Items: items,
 					Reasoning: p.Reasoning, MaxOutputTokens: maxTok,
+					Temperature: temp, TopP: topP, Seed: seed,
 					Provider: p.Provider, Cache: p.Cache, IdleTimeout: p.IdleTimeout,
 					SessionID: s.h.ID(),
 				}, nil)

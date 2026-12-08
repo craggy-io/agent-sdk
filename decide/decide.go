@@ -105,8 +105,11 @@ type Request struct {
 	// Explain asks for the model's reason. It costs output tokens.
 	Explain bool `json:"explain,omitempty" jsonschema:"ask for the reason behind the decision, which costs output tokens"`
 	// Model names the model to ask, in place of the Decider's.
-	Model     string `json:"model,omitempty" jsonschema:"the model to ask; empty means the default decision model"`
-	MaxTokens int    `json:"maxTokens,omitempty" jsonschema:"the most tokens the answer may have; 0 leaves it to the model"`
+	Model       string   `json:"model,omitempty" jsonschema:"the model to ask; empty means the default decision model"`
+	MaxTokens   int      `json:"maxTokens,omitempty" jsonschema:"the most tokens the answer may have; 0 leaves it to the model"`
+	Temperature *float64 `json:"temperature,omitempty" jsonschema:"sampling temperature from 0 to 2; empty uses the model default"`
+	TopP        *float64 `json:"topP,omitempty" jsonschema:"nucleus sampling top_p in (0, 1]; empty uses the model default"`
+	Seed        *int     `json:"seed,omitempty" jsonschema:"optional sampling seed for best-effort reproducibility"`
 }
 
 // Decision is what a model decided.
@@ -202,7 +205,7 @@ func (d Decider) Decide(ctx context.Context, req Request) (Decision, error) {
 	for out.Attempts < attempts {
 		out.Attempts++
 		ask := model.Request{Model: name, Items: items, Tools: []model.Tool{tool},
-			MaxOutputTokens: req.MaxTokens, Provider: d.Prefs}
+			MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, Seed: req.Seed, Provider: d.Prefs}
 		resp, err := d.Provider.Sample(ctx, ask, nil)
 		if err != nil {
 			var pe *model.Error
@@ -248,6 +251,12 @@ func prepare(req *Request) (shape, error) {
 	}
 	if req.MaxTokens < 0 {
 		return bad("maxTokens is negative")
+	}
+	if req.Temperature != nil && (math.IsNaN(*req.Temperature) || math.IsInf(*req.Temperature, 0) || *req.Temperature < 0 || *req.Temperature > 2) {
+		return bad("temperature must be between 0 and 2")
+	}
+	if req.TopP != nil && (math.IsNaN(*req.TopP) || math.IsInf(*req.TopP, 0) || *req.TopP <= 0 || *req.TopP > 1) {
+		return bad("topP must be in (0, 1]")
 	}
 	var s shape
 	takesOptions := req.Kind == Choice || req.Kind == Choices || req.Kind == Rank

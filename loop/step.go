@@ -325,7 +325,8 @@ func (r *runner) buildRequest(projected []model.Item) model.Request {
 	return model.Request{
 		Model: p.Model, Fallbacks: p.Fallbacks, Items: projected,
 		Tools: r.toolList(), Reasoning: p.Reasoning,
-		MaxOutputTokens: p.MaxOutputTokens, ParallelToolCalls: p.ParallelToolCalls,
+		MaxOutputTokens: p.MaxOutputTokens, Temperature: p.Temperature,
+		TopP: p.TopP, Seed: p.Seed, ParallelToolCalls: p.ParallelToolCalls,
 		Provider: p.Provider, Cache: p.Cache, SessionID: r.in.SessionID,
 		IdleTimeout: p.IdleTimeout,
 	}

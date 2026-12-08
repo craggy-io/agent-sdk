@@ -73,7 +73,7 @@ func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(mod
 	if err != nil {
 		return model.Response{}, err
 	}
-	stream := c.client.Messages.NewStreaming(ctx, params)
+	stream := c.client.Messages.NewStreaming(ctx, params, requestOptions(req, params)...)
 	defer stream.Close()
 	msg := sdk.Message{}
 	calls := map[int64]int{} // content block index → tool call index
@@ -151,6 +151,29 @@ func BuildParams(req model.Request) (sdk.MessageNewParams, error) {
 		return p, &model.Error{Code: "invalid_request", Message: "anthropic: a request needs at least one message"}
 	}
 	return p, nil
+}
+
+// requestOptions attaches sampling parameters supported by the Messages API
+// (temperature in [0, 1], or top_p when temperature is unset). Claude rejects
+// custom sampling parameters alongside thinking/effort output configs, so they
+// are omitted when OutputConfig.Effort is active.
+func requestOptions(req model.Request, p sdk.MessageNewParams) []option.RequestOption {
+	if p.OutputConfig.Effort != "" {
+		return nil
+	}
+	var opts []option.RequestOption
+	if req.Temperature != nil {
+		temp := *req.Temperature
+		if temp < 0 {
+			temp = 0
+		} else if temp > 1 {
+			temp = 1
+		}
+		opts = append(opts, option.WithJSONSet("temperature", temp))
+	} else if req.TopP != nil {
+		opts = append(opts, option.WithJSONSet("top_p", *req.TopP))
+	}
+	return opts
 }
 
 // effortOf maps a profile's reasoning effort onto the API's levels.

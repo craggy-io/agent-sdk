@@ -67,6 +67,56 @@ func TestReasons(t *testing.T) {
 	}
 }
 
+func TestRewriteSamplingParams(t *testing.T) {
+	temp, topP, seed := 0.7, 0.9, 13
+	// Non-reasoning model keeps temperature, top_p, and seed.
+	raw, err := openrouter.BuildRequestBody(model.Request{
+		Model: "openai/gpt-4o", Temperature: &temp, TopP: &topP, Seed: &seed,
+		Items: []model.Item{{Kind: model.KindUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := Rewrite(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b map[string]any
+	if err := json.Unmarshal(rewritten, &b); err != nil {
+		t.Fatal(err)
+	}
+	if b["temperature"] != 0.7 || b["top_p"] != 0.9 || b["seed"] != float64(13) {
+		t.Fatalf("expected sampling params preserved on gpt-4o: %v", b)
+	}
+
+	// Reasoning model with reasoning_effort drops temperature/top_p but preserves seed.
+	rawR, err := openrouter.BuildRequestBody(model.Request{
+		Model: "openai/gpt-5.1", Reasoning: model.ReasoningCfg{Effort: "medium"},
+		Temperature: &temp, TopP: &topP, Seed: &seed,
+		Items: []model.Item{{Kind: model.KindUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrittenR, err := Rewrite(rawR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var br map[string]any
+	if err := json.Unmarshal(rewrittenR, &br); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := br["temperature"]; ok {
+		t.Errorf("temperature should be stripped on reasoning model: %v", br)
+	}
+	if _, ok := br["top_p"]; ok {
+		t.Errorf("top_p should be stripped on reasoning model: %v", br)
+	}
+	if br["seed"] != float64(13) {
+		t.Errorf("seed should remain: %v", br)
+	}
+}
+
 // TestLive asks the real API, when OPENAI_API_KEY is set.
 func TestLive(t *testing.T) {
 	key := os.Getenv("OPENAI_API_KEY")

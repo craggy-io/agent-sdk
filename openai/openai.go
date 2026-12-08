@@ -58,6 +58,12 @@ func Rewrite(body []byte) ([]byte, error) {
 		}
 		delete(b, "reasoning")
 	}
+	// OpenAI reasoning models (o-series and GPT-5 when reasoning_effort is set)
+	// reject custom temperature and top_p parameters.
+	if _, hasEffort := b["reasoning_effort"]; hasEffort && Reasons(id) {
+		delete(b, "temperature")
+		delete(b, "top_p")
+	}
 	if n, ok := b["max_tokens"]; ok {
 		b["max_completion_tokens"] = n
 		delete(b, "max_tokens")

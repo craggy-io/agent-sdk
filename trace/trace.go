@@ -131,6 +131,9 @@ type RequestParams struct {
 	Tools             []model.Tool        `json:"tools,omitempty"`
 	Reasoning         model.ReasoningCfg  `json:"reasoning"`
 	MaxOutputTokens   int                 `json:"max_output_tokens,omitempty"`
+	Temperature       *float64            `json:"temperature,omitempty"`
+	TopP              *float64            `json:"top_p,omitempty"`
+	Seed              *int                `json:"seed,omitempty"`
 	ParallelToolCalls bool                `json:"parallel_tool_calls,omitempty"`
 	ToolChoice        string              `json:"tool_choice,omitempty"`
 	Provider          model.ProviderPrefs `json:"provider"`
@@ -146,6 +149,9 @@ func ParamsOf(req model.Request) RequestParams {
 		Tools:             req.Tools,
 		Reasoning:         req.Reasoning,
 		MaxOutputTokens:   req.MaxOutputTokens,
+		Temperature:       req.Temperature,
+		TopP:              req.TopP,
+		Seed:              req.Seed,
 		ParallelToolCalls: req.ParallelToolCalls,
 		ToolChoice:        req.ToolChoice,
 		Provider:          req.Provider,

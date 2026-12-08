@@ -16,6 +16,9 @@ type Profile struct {
 	Fallbacks         []string            `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
 	Reasoning         model.ReasoningCfg  `yaml:"reasoning,omitempty" json:"reasoning,omitempty"`
 	MaxOutputTokens   int                 `yaml:"max_output_tokens,omitempty" json:"max_output_tokens,omitempty"`
+	Temperature       *float64            `yaml:"temperature,omitempty" json:"temperature,omitempty"`
+	TopP              *float64            `yaml:"top_p,omitempty" json:"top_p,omitempty"`
+	Seed              *int                `yaml:"seed,omitempty" json:"seed,omitempty"`
 	ParallelToolCalls bool                `yaml:"parallel_tool_calls,omitempty" json:"parallel_tool_calls,omitempty"`
 	Provider          model.ProviderPrefs `yaml:"provider,omitempty" json:"provider,omitempty"`
 	Cache             string              `yaml:"cache,omitempty" json:"cache,omitempty"`

@@ -159,6 +159,44 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+func TestSampleSendsTemperatureWhenNoEffort(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		sse(w)
+	}))
+	defer srv.Close()
+
+	temp := 1.4 // clamped to Anthropic's [0, 1] range
+	_, err := New("k", WithBaseURL(srv.URL)).Sample(context.Background(), model.Request{
+		Model: "anthropic/claude-haiku-4-5", Temperature: &temp,
+		Items: []model.Item{{Kind: model.KindUser, Text: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["temperature"] != float64(1) {
+		t.Fatalf("expected clamped temperature=1, got %v", body["temperature"])
+	}
+
+	// With effort enabled, temperature is omitted to avoid Anthropic 400s.
+	body = nil
+	temp2 := 0.5
+	_, err = New("k", WithBaseURL(srv.URL)).Sample(context.Background(), model.Request{
+		Model: "anthropic/claude-sonnet-5.5", Reasoning: model.ReasoningCfg{Effort: "high"}, Temperature: &temp2,
+		Items: []model.Item{{Kind: model.KindUser, Text: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["temperature"]; ok {
+		t.Fatalf("expected temperature omitted when output_config.effort is set: %v", body)
+	}
+}
+
 // TestLive asks the real API, when ANTHROPIC_API_KEY is set.
 func TestLive(t *testing.T) {
 	key := os.Getenv("ANTHROPIC_API_KEY")

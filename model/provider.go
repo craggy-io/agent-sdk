@@ -40,6 +40,9 @@ type Request struct {
 	Tools             []Tool        `json:"tools,omitempty"`
 	Reasoning         ReasoningCfg  `json:"reasoning"`
 	MaxOutputTokens   int           `json:"max_output_tokens,omitempty"`
+	Temperature       *float64      `json:"temperature,omitempty"`
+	TopP              *float64      `json:"top_p,omitempty"`
+	Seed              *int          `json:"seed,omitempty"`
 	ParallelToolCalls bool          `json:"parallel_tool_calls,omitempty"`
 	ToolChoice        string        `json:"tool_choice,omitempty"`
 	Provider          ProviderPrefs `json:"provider"`
