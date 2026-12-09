@@ -142,3 +142,29 @@ func scriptNames(path, text string) (hasRun bool, names map[string]bool, err err
 	}
 	return hasRun, names, nil
 }
+
+func callDot(call *syntax.CallExpr) (string, bool) {
+	if call == nil {
+		return "", false
+	}
+	dot, ok := call.Fn.(*syntax.DotExpr)
+	if !ok {
+		return "", false
+	}
+	x, ok := dot.X.(*syntax.Ident)
+	if !ok {
+		return "", false
+	}
+	return x.Name + "." + dot.Name.Name, true
+}
+
+func callIdent(call *syntax.CallExpr) (string, bool) {
+	if call == nil {
+		return "", false
+	}
+	id, ok := call.Fn.(*syntax.Ident)
+	if !ok {
+		return "", false
+	}
+	return id.Name, true
+}

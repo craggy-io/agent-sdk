@@ -8,36 +8,87 @@ import (
 	"github.com/craggy-io/agent-sdk/flow"
 )
 
-const exports = `load("@craggy/flow.star", "flow")
-
-pipeline(
-    title = "Exports",
-    inputs = {"posts": flow.input("project-zero/posts", key = "slug")},
-    requires = ["core.packs.write@1"],
-)
-
-STEPS = [
-    flow.read(id = "posts", input = "posts"),
-    flow.export(id = "as_json", over = "posts", path = "data/posts.json"),
-    flow.export(id = "as_jsonl", over = "posts", format = "jsonl", path = "data/posts.jsonl"),
-    flow.export(id = "as_csv", over = "posts", format = "csv", path = "data/posts.csv"),
-    flow.export(id = "as_xml", over = "posts", format = "xml", path = "data/posts.xml"),
-    flow.export(id = "as_yaml", over = "posts", format = "yaml", path = "data/posts.yaml"),
-    flow.export(id = "some", over = "posts", format = "csv", path = "data/some.csv", fields = "score, slug"),
-    flow.for_each(id = "each", over = "posts", item = "post", steps = [
-        flow.export(id = "one", over = "post", format = "jsonl", path = "data/{post.slug}.jsonl"),
-    ]),
-]
-
+func exportsBundle() flow.Bundle {
+	return flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Exports
+ports:
+  in: [{name: posts, type: dataset.rows}]
+requires: [core.packs.write@1]
+meta:
+  inputs:
+    posts: {dataset: project-zero/posts, key: slug}
+body:
+  kind: graph
+  nodes:
+    as_json:
+      node:
+        kind: graph.node@1
+        title: Export JSON
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/as_json.star}}
+    as_jsonl:
+      node:
+        kind: graph.node@1
+        title: Export JSONL
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/as_jsonl.star}}
+    as_csv:
+      node:
+        kind: graph.node@1
+        title: Export CSV
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/as_csv.star}}
+    as_xml:
+      node:
+        kind: graph.node@1
+        title: Export XML
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/as_xml.star}}
+    as_yaml:
+      node:
+        kind: graph.node@1
+        title: Export YAML
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/as_yaml.star}}
+    some:
+      node:
+        kind: graph.node@1
+        title: Export some CSV
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/some.star}}
+    each:
+      node:
+        kind: graph.node@1
+        title: Export each
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/each.star}}
+  edges:
+    - {from: self.in.posts, to: as_json.in.posts}
+    - {from: self.in.posts, to: as_jsonl.in.posts}
+    - {from: self.in.posts, to: as_csv.in.posts}
+    - {from: self.in.posts, to: as_xml.in.posts}
+    - {from: self.in.posts, to: as_yaml.in.posts}
+    - {from: self.in.posts, to: some.in.posts}
+    - {from: self.in.posts, to: each.in.posts}
+`,
+		"steps/as_json.star":  `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"as_json\", over = \"posts\", path = \"data/posts.json\"))\n",
+		"steps/as_jsonl.star": `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"as_jsonl\", over = \"posts\", format = \"jsonl\", path = \"data/posts.jsonl\"))\n",
+		"steps/as_csv.star":   `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"as_csv\", over = \"posts\", format = \"csv\", path = \"data/posts.csv\"))\n",
+		"steps/as_xml.star":   `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"as_xml\", over = \"posts\", format = \"xml\", path = \"data/posts.xml\"))\n",
+		"steps/as_yaml.star":  `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"as_yaml\", over = \"posts\", format = \"yaml\", path = \"data/posts.yaml\"))\n",
+		"steps/some.star":     `load("@craggy/flow.star", "flow")` + "\ndef run(ctx):\n    return flow.step(ctx, flow.export(id = \"some\", over = \"posts\", format = \"csv\", path = \"data/some.csv\", fields = \"score, slug\"))\n",
+		"steps/each.star": `load("@craggy/flow.star", "flow")
 def run(ctx):
-    return flow.run(ctx, STEPS)
-`
+    return flow.step(ctx, flow.for_each(id = "each", over = "posts", item = "post", steps = [
+        flow.export(id = "one", over = "post", format = "jsonl", path = "data/{post.slug}.jsonl"),
+    ]))
+`,
+	}
+}
 
-// An export step writes its items into the pack in each format, fields in
-// the order the rows first have them (or as named), leaving out _ fields,
-// with every row's key as a source.
 func TestExportWritesEachFormat(t *testing.T) {
-	b := flow.Bundle{flow.FileName: exports}
+	b := exportsBundle()
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
 	}
@@ -60,9 +111,6 @@ func TestExportWritesEachFormat(t *testing.T) {
 	if len(calls) != 8 {
 		t.Fatalf("%d calls", len(calls))
 	}
-	// Keyed rows reach the run with their fields sorted, so note, which only
-	// the second row has, comes last.
-	// q is a string as JSON writes it (<, > and & escaped).
 	q := func(s string) string { raw, _ := json.Marshal(s); return string(raw) }
 	groomed, lines := q(`Heap, "groomed"`), q("Line one\nline <two> & three")
 	want := map[string]string{
@@ -108,12 +156,16 @@ line &lt;two&gt; &amp; three</title>
 	}
 }
 
-// XML and YAML quote field names they can't write bare.
 func TestExportQuotesOddNames(t *testing.T) {
-	src := strings.Replace(exports, `flow.export(id = "as_json", over = "posts", path = "data/posts.json"),`,
-		`flow.export(id = "as_json", over = "posts", format = "xml", path = "data/odd.xml", fields = "2nd, yes, xmlns"),
-    flow.export(id = "y", over = "posts", format = "yaml", path = "data/odd.yaml", fields = "2nd, yes, ok-name"),`, 1)
-	b := flow.Bundle{flow.FileName: src}
+	b := exportsBundle()
+	b["steps/as_json.star"] = `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.export(id = "as_json", over = "posts", format = "xml", path = "data/odd.xml", fields = "2nd, yes, xmlns"))
+`
+	b["steps/as_jsonl.star"] = `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.export(id = "as_jsonl", over = "posts", format = "yaml", path = "data/odd.yaml", fields = "2nd, yes, ok-name"))
+`
 	written := map[string]string{}
 	run(t, b, map[string]any{"posts": flow.Keyed([]map[string]any{{"slug": "a"}}, "slug")}, func(c called) any {
 		written[c.Args["path"].(string)] = c.Args["text"].(string)
@@ -127,15 +179,14 @@ func TestExportQuotesOddNames(t *testing.T) {
 	}
 }
 
-// A format the step doesn't write is a problem, and an edited format is
-// written back.
 func TestExportIsChecked(t *testing.T) {
-	src := strings.Replace(exports, `format = "jsonl", path = "data/posts.jsonl"`, `format = "pdf", path = "data/posts.pdf"`, 1)
-	probs := flow.Validate(flow.Bundle{flow.FileName: src}, flow.Env{})
+	bad := exportsBundle()
+	bad["steps/as_jsonl.star"] = strings.Replace(bad["steps/as_jsonl.star"], `format = "jsonl", path = "data/posts.jsonl"`, `format = "pdf", path = "data/posts.pdf"`, 1)
+	probs := flow.Validate(bad, flow.Env{})
 	if len(probs) != 1 || !strings.Contains(probs[0].Error(), `step as_jsonl: format is "pdf"; it must be one of json, jsonl, csv, xml, yaml`) {
 		t.Fatalf("problems: %v", probs)
 	}
-	b, _, err := flow.Apply(flow.Bundle{flow.FileName: exports}, []flow.Op{{Op: "edit", ID: "as_csv", Set: map[string]json.RawMessage{"format": json.RawMessage(`"json"`)}}})
+	b, _, err := flow.Apply(exportsBundle(), []flow.Op{{Op: "edit", ID: "as_csv", Set: map[string]json.RawMessage{"format": json.RawMessage(`"json"`)}}})
 	if err != nil {
 		t.Fatal(err)
 	}

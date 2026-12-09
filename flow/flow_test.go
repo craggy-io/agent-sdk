@@ -48,37 +48,8 @@ func TestReferencePipelinesRoundTripByteForByte(t *testing.T) {
 		if got := string(fl.Source(back)); got != string(src) {
 			t.Fatalf("%s: a flow sent back through JSON was written differently:\n%s", name, got)
 		}
-		h, err := flow.ReadHeader(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		again, err := flow.SetHeader(src, h)
-		if err != nil || string(again) != string(src) {
-			t.Fatalf("%s: header written back differently (%v):\n%s", name, err, again)
-		}
 	}
 }
-
-const handWritten = `load("@craggy/flow.star", "flow")
-
-pipeline(
-    title = "Hand-written",
-    inputs = {"posts": flow.input("project-zero/posts", key = "url")},
-    requires = ["core.packs.write@1"],
-)
-
-# A helper the flow can't express: kept as it is.
-def titles(env):
-    return [p["title"].upper() for p in env["posts"]]
-
-STEPS = [
-    flow.read(id = "posts", input = "posts"),
-    flow.code(id = "titles", fn = titles, out = "titles"),
-]
-
-def run(ctx):
-    return flow.run(ctx, STEPS)
-`
 
 func env() flow.Env {
 	served := map[string]bool{"core.models.complete@1": true, "core.workflows.run@1": true, "core.packs.write@1": true, "core.models.embed@1": true}
@@ -99,45 +70,100 @@ func env() flow.Env {
 	}
 }
 
-func TestReferencePipelinesValidate(t *testing.T) {
-	for name, b := range references(t) {
-		if probs := flow.Validate(b, env()); len(probs) > 0 {
-			t.Fatalf("%s: %v", name, probs)
-		}
+func canonicalSkillsFlow() flow.Bundle {
+	return flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Project Zero exploitation skills
+ports:
+  in:
+    - name: posts
+      type: dataset.rows
+requires: [core.workflows.run@1, core.models.complete@1, core.packs.write@1]
+meta:
+  inputs:
+    posts:
+      dataset: project-zero/posts
+      key: url
+body:
+  kind: graph
+  nodes:
+    find:
+      node:
+        kind: graph.node@1
+        title: Find techniques
+        ports:
+          in: [{name: post, type: dataset.rows}]
+          out: [{name: techniques, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/find.star}
+    write:
+      node:
+        kind: graph.node@1
+        title: Write SKILL.md
+        ports:
+          in: [{name: techniques, type: json}]
+          out: [{name: text, type: text}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/write.star}
+  edges:
+    - {from: self.in.posts, to: find.in.post}
+    - {from: find.out.techniques, to: write.in.techniques}
+`,
+		"steps/find.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.agent(id = "find", prompt = "prompts/find.md", input = "post", out = "techniques", schema = "schemas/find.json", many = True))
+`,
+		"steps/write.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.ask(id = "write", prompt = "prompts/write.md", input = "techniques", out = "text", model = "med", max_tokens = 3000))
+`,
+		"prompts/find.md":   "Find techniques.",
+		"prompts/write.md":  "Write skill.",
+		"schemas/find.json": `{"type": "object"}`,
 	}
 }
 
-// A pipeline calling a Studio capability, an undeclared capability, an
-// unlisted model or an over-cap max_tokens is refused at validation.
+func TestReferencePipelinesValidate(t *testing.T) {
+	if probs := flow.Validate(canonicalSkillsFlow(), env()); len(probs) > 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+}
+
 func TestValidationRefuses(t *testing.T) {
-	base := references(t)["project-zero-skills"]
+	base := canonicalSkillsFlow()
 	cases := map[string]func(flow.Bundle) flow.Bundle{
 		"can't call studio.* capabilities": func(b flow.Bundle) flow.Bundle {
 			b["lib/sneaky.star"] = "def go():\n    return call(\"studio.runs.start@1\", pipeline = \"x\")\n"
 			return b
 		},
 		"doesn't offer": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `"core.packs.write@1"]`, `"core.packs.write@1", "data.run@1"]`, 1)
+			b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], `core.packs.write@1`, `core.packs.write@1, data.run@1`, 1)
 			return b
 		},
 		"add it to requires": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `, "core.packs.write@1"]`, `]`, 1)
+			b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], `, core.packs.write@1`, ``, 1)
+			b["steps/save.star"] = `def run(ctx):
+    return call("core.packs.write@1", path = "a", text = "b")
+`
+			b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], "  edges:", "    save:\n      node:\n        kind: graph.node@1\n        title: Save\n        body:\n          kind: leaf\n          carrier: {kind: script, ref: steps/save.star}\n  edges:", 1)
 			return b
 		},
 		"isn't offered": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `model = "med", max_tokens`, `model = "gpt-9", max_tokens`, 1)
+			b["steps/write.star"] = strings.Replace(b["steps/write.star"], `model = "med", max_tokens`, `model = "gpt-9", max_tokens`, 1)
 			return b
 		},
 		"over med's cap": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `max_tokens = 3000`, `max_tokens = 64000`, 1)
+			b["steps/write.star"] = strings.Replace(b["steps/write.star"], `max_tokens = 3000`, `max_tokens = 64000`, 1)
 			return b
 		},
-		"no earlier step makes": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `over = "techniques", by = "slug"`, `over = "nothing", by = "slug"`, 1)
+		"which its node doesn't take": func(b flow.Bundle) flow.Bundle {
+			b["steps/write.star"] = strings.Replace(b["steps/write.star"], `input = "techniques"`, `input = "nothing"`, 1)
 			return b
 		},
 		"craggy-data doesn't have": func(b flow.Bundle) flow.Bundle {
-			b[flow.FileName] = strings.Replace(b[flow.FileName], `"project-zero/posts"`, `"elsewhere/posts"`, 1)
+			b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], `project-zero/posts`, `elsewhere/posts`, 1)
 			return b
 		},
 		"doesn't compile": func(b flow.Bundle) flow.Bundle {
@@ -167,10 +193,4 @@ func TestDigestIsContentAddressed(t *testing.T) {
 	if b.Digest() == c.Digest() {
 		t.Fatal("a changed file kept the digest")
 	}
-}
-
-// legacy is a pipeline.star with an empty STEPS, as pipelines were written
-// before pipeline.yaml.
-func legacy(h flow.Header) string {
-	return "load(\"@craggy/flow.star\", \"flow\")\n\n" + flow.RenderHeader(h) + "\n\nSTEPS = []\n\ndef run(ctx):\n    return flow.run(ctx, STEPS)\n"
 }

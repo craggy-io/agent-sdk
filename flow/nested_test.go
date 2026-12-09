@@ -9,21 +9,55 @@ import (
 )
 
 func TestNestedForEachGathersOutputsAndLineage(t *testing.T) {
-	src := `load("@craggy/flow.star", "flow")
-pipeline(title = "Nested", inputs = {"posts": flow.input("posts", key = "id")}, requires = ["notes.get@1"])
-STEPS = [
-    flow.read(id = "read", input = "posts"),
-    flow.for_each(id = "outer", over = "posts", item = "post", steps = [
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Nested
+ports:
+  in: [{name: posts, type: dataset.rows}]
+requires: [notes.get@1]
+meta:
+  inputs:
+    posts: {dataset: posts, key: id}
+body:
+  kind: graph
+  nodes:
+    outer:
+      node:
+        kind: graph.node@1
+        title: Outer loop
+        ports:
+          in: [{name: posts, type: dataset.rows}]
+          out: [{name: found, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/outer.star}
+    sort:
+      node:
+        kind: graph.node@1
+        title: Sort found
+        ports:
+          in: [{name: found, type: json}]
+          out: [{name: out, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/sort.star}
+  edges:
+    - {from: self.in.posts, to: outer.in.posts}
+    - {from: outer.out.found, to: sort.in.found}
+`,
+		"steps/outer.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.for_each(id = "outer", over = "posts", item = "post", steps = [
         flow.for_each(id = "inner", over = "post.groups", item = "group", steps = [
             flow.call(id = "fetch", capability = "notes.get@1", bind = {"id": "group.id"}, out = "found"),
         ]),
-    ]),
-    flow.sort(id = "sort", over = "found", by = "id"),
-]
+    ]))
+`,
+		"steps/sort.star": `load("@craggy/flow.star", "flow")
 def run(ctx):
-    return flow.run(ctx, STEPS)
-`
-	b := flow.Bundle{flow.FileName: src}
+    return flow.step(ctx, flow.sort(id = "sort", over = "found", by = "id"))
+`,
+	}
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) != 0 {
 		t.Fatalf("validation: %v", probs)
 	}
@@ -38,7 +72,7 @@ def run(ctx):
 	if len(calls) != 3 || calls[0].Args["id"] != "a" || calls[1].Args["id"] != "b" || calls[2].Args["id"] != "c" {
 		t.Fatalf("calls = %+v", calls)
 	}
-	if got := out.String(); got != `{"posts": 3, "found": 3}` {
+	if got := out.String(); got != `{"outer": 1, "sort": 3}` {
 		t.Fatalf("output = %s", got)
 	}
 	var paths [][]int
@@ -65,21 +99,48 @@ def run(ctx):
 }
 
 func TestNestedForEachKeepsItemsScopedAndRestrictions(t *testing.T) {
-	src := `load("@craggy/flow.star", "flow")
-pipeline(title = "Nested")
-STEPS = [
-    flow.for_each(id = "outer", over = "rows", item = "row", steps = [
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Nested
+ports:
+  in: [{name: rows, type: json}]
+body:
+  kind: graph
+  nodes:
+    outer:
+      node:
+        kind: graph.node@1
+        title: Outer
+        ports:
+          in: [{name: rows, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/outer.star}
+    bad:
+      node:
+        kind: graph.node@1
+        title: Bad
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/bad.star}
+  edges:
+    - {from: self.in.rows, to: outer.in.rows}
+`,
+		"steps/outer.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.for_each(id = "outer", over = "rows", item = "row", steps = [
         flow.for_each(id = "inner", over = "row.parts", item = "part", steps = [
             flow.dataset(id = "save", over = "part", collection = "parts"),
         ]),
-    ]),
-    flow.sort(id = "bad", over = "part", by = "id"),
-]
+    ]))
+`,
+		"steps/bad.star": `load("@craggy/flow.star", "flow")
 def run(ctx):
-    return flow.run(ctx, STEPS)
-`
-	got := problems(flow.Validate(flow.Bundle{flow.FileName: src}, flow.Env{}))
-	for _, want := range []string{"step save: save as dataset outside a For each", "step bad: reads part, which no earlier step makes"} {
+    return flow.step(ctx, flow.sort(id = "bad", over = "part", by = "id"))
+`,
+	}
+	got := problems(flow.Validate(b, flow.Env{Values: true}))
+	for _, want := range []string{"step save: save as dataset outside a For each", "step bad: reads part, which its node doesn't take"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}
@@ -87,28 +148,48 @@ def run(ctx):
 }
 
 func TestThreeLevelsOfForEach(t *testing.T) {
-	src := `load("@craggy/flow.star", "flow")
-pipeline(title = "Three levels", inputs = {"rows": flow.input("rows", key = "id")}, requires = ["notes.get@1"])
-STEPS = [
-    flow.read(id = "read", input = "rows"),
-    flow.for_each(id = "outer", over = "rows", item = "row", steps = [
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Three levels
+ports:
+  in: [{name: rows, type: dataset.rows}]
+requires: [notes.get@1]
+meta:
+  inputs:
+    rows: {dataset: rows, key: id}
+body:
+  kind: graph
+  nodes:
+    outer:
+      node:
+        kind: graph.node@1
+        title: Outer
+        ports:
+          in: [{name: rows, type: dataset.rows}]
+          out: [{name: found, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/outer.star}
+  edges:
+    - {from: self.in.rows, to: outer.in.rows}
+`,
+		"steps/outer.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.for_each(id = "outer", over = "rows", item = "row", steps = [
         flow.for_each(id = "middle", over = "row.groups", item = "group", steps = [
             flow.for_each(id = "inner", over = "group.notes", item = "note", steps = [
                 flow.call(id = "fetch", capability = "notes.get@1", bind = {"id": "note.id"}, out = "found"),
             ]),
         ]),
-    ]),
-]
-def run(ctx):
-    return flow.run(ctx, STEPS)
-`
-	b := flow.Bundle{flow.FileName: src}
+    ]))
+`,
+	}
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) != 0 {
 		t.Fatalf("validation: %v", probs)
 	}
 	inputs := map[string]any{"rows": flow.Keyed([]map[string]any{{"id": "r", "groups": []map[string]any{{"notes": []map[string]any{{"id": "n"}}}}}}, "id")}
 	_, events, out := run(t, b, inputs, func(c called) any { return map[string]any{"id": c.Args["id"]} })
-	if out.String() != `{"rows": 1, "found": 1}` {
+	if out.String() != `{"outer": 1}` {
 		t.Fatalf("output = %s", out)
 	}
 	for _, ev := range events {

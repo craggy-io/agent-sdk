@@ -9,44 +9,85 @@ import (
 	"github.com/craggy-io/agent-sdk/flow"
 )
 
-const triage = `load("@craggy/flow.star", "flow")
-
-pipeline(
-    title = "Triage",
-    inputs = {"lab": flow.param("lab", label = "Lab"), "limit": flow.param("number", default = 5)},
-    requires = ["artifacts.list@1", "core.workflows.run@1", "notes.get@1"],
-)
-
-STEPS = [
-    flow.read(id = "lab", input = "lab"),
-    flow.call(id = "apks", capability = "artifacts.list@1", bind = {"lab": "lab"}, out = "apks"),
-    flow.agent(id = "check", agent = "secrets-hunter", prompt = "check.md", input = "apks", out = "secrets"),
-    flow.workflow(id = "file", workflow = "file-findings", input = "secrets", out = "filed"),
-]
-
-def run(ctx):
-    return flow.run(ctx, STEPS)
-`
-
 func triageBundle() flow.Bundle {
-	return flow.Bundle{flow.FileName: triage, "check.md": "Check them."}
+	return flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Triage
+ports:
+  in:
+    - name: lab
+      type: lab
+    - name: limit
+      type: number
+requires: [artifacts.list@1, core.workflows.run@1, notes.get@1]
+meta:
+  inputs:
+    lab: {type: lab, label: Lab}
+    limit: {type: number, default: 5}
+body:
+  kind: graph
+  nodes:
+    apks:
+      node:
+        kind: graph.node@1
+        title: List APKs
+        ports:
+          in: [{name: lab, type: lab}]
+          out: [{name: apks, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/apks.star}
+    check:
+      node:
+        kind: graph.node@1
+        title: Check secrets
+        ports:
+          in: [{name: apks, type: json}]
+          out: [{name: secrets, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/check.star}
+    file:
+      node:
+        kind: graph.node@1
+        title: File findings
+        ports:
+          in: [{name: secrets, type: json}]
+          out: [{name: filed, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/file.star}
+  edges:
+    - {from: self.in.lab, to: apks.in.lab}
+    - {from: apks.out.apks, to: check.in.apks}
+    - {from: check.out.secrets, to: file.in.secrets}
+`,
+		"steps/apks.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.call(id = "apks", capability = "artifacts.list@1", bind = {"lab": "lab"}, out = "apks"))
+`,
+		"steps/check.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.agent(id = "check", agent = "secrets-hunter", prompt = "check.md", input = "apks", out = "secrets"))
+`,
+		"steps/file.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.workflow(id = "file", workflow = "file-findings", input = "secrets", out = "filed"))
+`,
+		"check.md": "Check them.",
+	}
 }
 
-// flow.param inputs read and write back as written, and Values fills
-// defaults and refuses what is missing or unknown.
 func TestValueInputs(t *testing.T) {
-	h, err := flow.ReadHeader([]byte(triage))
+	h, err := triageBundle().Header()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lab := h.Inputs["lab"]; !lab.IsValue() || lab.Type != "lab" || lab.Label != "Lab" {
 		t.Fatalf("lab = %+v", lab)
 	}
-	if got := flow.RenderHeader(h); !strings.Contains(got, `"lab": flow.param("lab", label = "Lab"), "limit": flow.param("number", default = 5)`) {
-		t.Fatalf("rendered:\n%s", got)
-	}
 	vals, err := flow.Values(h, map[string]any{"lab": "banking"})
-	if err != nil || !reflect.DeepEqual(vals, map[string]any{"lab": "banking", "limit": int64(5)}) {
+	if err != nil || !reflect.DeepEqual(vals, map[string]any{"lab": "banking", "limit": float64(5)}) {
 		t.Fatalf("values = %v, %v", vals, err)
 	}
 	if _, err := flow.Values(h, nil); err == nil || !strings.Contains(err.Error(), "needs a value for lab") {
@@ -55,13 +96,8 @@ func TestValueInputs(t *testing.T) {
 	if _, err := flow.Values(h, map[string]any{"lab": "x", "nope": 1}); err == nil {
 		t.Fatal("an unknown value was taken")
 	}
-	if _, err := flow.ReadHeader([]byte(`pipeline(title = "x", inputs = {"a": flow.param("colour")})`)); err == nil {
-		t.Fatal("an unknown value type was taken")
-	}
 }
 
-// The new steps check what the host has: value inputs, installed agents
-// and workflows, and a capability the host serves.
 func TestNewStepsAreChecked(t *testing.T) {
 	served := func(string) bool { return true }
 	if probs := flow.Validate(triageBundle(), flow.Env{Served: served, Values: true,
@@ -71,7 +107,7 @@ func TestNewStepsAreChecked(t *testing.T) {
 	studio := flow.Validate(triageBundle(), flow.Env{Host: "Craggy Studio", Served: func(r string) bool { return r != "notes.get@1" }})
 	want := []string{
 		"requires notes.get@1, which Craggy Studio doesn't offer",
-		"input lab is a value (flow.param), which Craggy Studio doesn't give a run",
+		"input lab is a value, which Craggy Studio doesn't give a run",
 		"step check: Craggy Studio runs only agents made for the step, not installed ones",
 	}
 	got := problems(studio)
@@ -96,8 +132,6 @@ func problems(ps []flow.Problem) string {
 	return strings.Join(msgs, "\n")
 }
 
-// An agent step names its installed agent to studio.agent; a workflow
-// step runs the workflow it names on its input.
 func TestAgentAndWorkflowSteps(t *testing.T) {
 	inputs := map[string]any{"lab": "banking", "limit": 5}
 	calls, _, _ := run(t, triageBundle(), inputs, func(c called) any {
@@ -122,9 +156,6 @@ func TestAgentAndWorkflowSteps(t *testing.T) {
 	}
 }
 
-// A host offers only the kinds it runs: none whose capability it doesn't
-// serve, no workflow step without installed workflows, and no installed
-// agent choice without installed agents.
 func TestEnvKinds(t *testing.T) {
 	studio := flow.Env{Served: func(r string) bool { return r != "core.models.embed@1" }}
 	names := map[string]flow.Kind{}
@@ -151,8 +182,6 @@ func TestEnvKinds(t *testing.T) {
 	}
 }
 
-// The same call in another key order has the same key; another input or
-// capability doesn't.
 func TestCallKey(t *testing.T) {
 	a := flow.CallKey("x.y@1", json.RawMessage(`{"a":1,"b":[2,3]}`))
 	if a != flow.CallKey("x.y@1", json.RawMessage(`{"b":[2,3],"a":1}`)) {

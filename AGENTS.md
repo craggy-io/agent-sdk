@@ -18,7 +18,7 @@ Use this guide when editing this repository or integrating its Go module,
 | Load YAML and Starlark agent definitions | [agentdef](docs/agentdef.md) |
 | Own threads, runs, peers, events | [host](docs/host.md) |
 | Durable multi-agent workflows in Starlark | [workflow](docs/workflow.md) |
-| Flows (`core.flow@1`): `flow.yaml` declaring the steps, their wiring, what runs each (script, capability, agent, workflow, flow), for-each, gates and limits; read, edit, check; upgrade a `pipeline.yaml` or `pipeline.star`; the `@craggy/flow.star` library | [flow](docs/flow.md) |
+| Flows (`core.flow@1`): canonical `graph.Node` `flow.yaml` (`ports`, `sockets`, `context`, `gates`, `limits`, `body`) backed by `graph-services/{ir,codec,validate,edit}`, and the `@craggy/flow.star` library | [flow](docs/flow.md) |
 | Durable memory for agents and scripts | [memory](docs/memory.md) |
 | Expose agents/workflows/LLM/memory as capabilities | [agentcap](docs/agentcap.md) |
 | Which model each tier uses, and what models and cloud resources cost | [pricesheet](docs/pricesheet.md) |
@@ -33,8 +33,8 @@ import nothing else from this module (beyond `model`). `loop` builds on
 `agentdef`; `workflow` and `agentcap` build on `host`. Domain packages never
 import capability-services; only `host` (tool view over a registry view) and
 `agentcap` (the bridge) do. This module never imports a consumer; its
-craggy-io dependencies are foundation-kit, script-services and
-capability-services (`arch_test.go` enforces the list).
+craggy-io dependencies are foundation-kit, script-services,
+capability-services and graph-services (`arch_test.go` enforces the list).
 
 - foundation-kit's `bundle` loads definition content; agentdef declares
   its kinds and `Open` holds the layers in a `bundle.Live`. Never add a

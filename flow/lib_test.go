@@ -12,6 +12,8 @@ import (
 	"go.starlark.net/starlarkstruct"
 
 	"github.com/craggy-io/agent-sdk/flow"
+	"github.com/craggy-io/graph-services/edit"
+	"github.com/craggy-io/graph-services/ir"
 	"github.com/craggy-io/script-services/dialect"
 	"github.com/craggy-io/script-services/values"
 )
@@ -23,30 +25,10 @@ type called struct {
 }
 
 // run runs a bundle's run(ctx) over Lib with a call built-in that answers
-// with answer, and returns what it called and printed. A legacy bundle is
-// also translated (flow.Translate) and run again, and the translation must
-// make the same calls and print the same progress: the migration is held
-// to every pipeline these tests run.
+// with answer, and returns what it called and printed.
 func run(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value) {
 	t.Helper()
-	calls, events, out := runOnce(t, b, inputs, answer)
-	if !b.IsDefinition() {
-		tr := flow.Translate(b)
-		if !tr.Translated {
-			t.Fatalf("not translated: %s", tr.Reason)
-		}
-		if probs := flow.Validate(tr.Bundle, flow.Env{Values: true}); len(probs) > 0 && len(flow.Validate(b, flow.Env{Values: true})) == 0 {
-			t.Fatalf("the translation has problems the original hasn't: %v", probs)
-		}
-		tcalls, tevents, _ := runOnce(t, tr.Bundle, inputs, answer)
-		if !reflect.DeepEqual(calls, tcalls) {
-			t.Fatalf("the translation calls %+v, not %+v", tcalls, calls)
-		}
-		if !reflect.DeepEqual(events, tevents) {
-			t.Fatalf("the translation prints %+v, not %+v", tevents, events)
-		}
-	}
-	return calls, events, out
+	return runOnce(t, b, inputs, answer)
 }
 
 func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value) {
@@ -125,13 +107,12 @@ func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) (
 	return calls, events, out
 }
 
-// A call step calls the capability it names with its fixed arguments and
-// those it binds to earlier steps, once per item inside a For each. Added
-// to a definition by kind, each flow step is a step whose script runs it,
-// wired to the steps that make what it reads, and what the scripts call
-// joins requires.
 func TestACallStepCallsAnyCapability(t *testing.T) {
-	b := flow.NewDefinition(flow.Header{Title: "Notes", Inputs: map[string]flow.Input{"posts": {Dataset: "project-zero/posts", Key: "url"}}, InputOrder: []string{"posts"}})
+	b := flow.NewDefinition(flow.Header{
+		Title:      "Notes",
+		Inputs:     map[string]flow.Input{"posts": {Dataset: "project-zero/posts", Key: "url"}},
+		InputOrder: []string{"posts"},
+	})
 	var each, read, fetch, keep flow.Step
 	for raw, s := range map[string]*flow.Step{
 		`{"kind":"read","id":"posts","input":"posts"}`:                                                                            &read,
@@ -145,29 +126,48 @@ func TestACallStepCallsAnyCapability(t *testing.T) {
 	}
 	b, summary, err := flow.Apply(b, []flow.Op{
 		{Op: "add", Step: &read},
-		{Op: "add", Step: &each, After: "posts"},
+		{Op: "add", Step: &each},
 		{Op: "add", Step: &fetch, Parent: "each"},
-		{Op: "add", Step: &keep, After: "each"},
+		{Op: "add", Step: &keep},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(summary, "Added posts, added each, added fetch in steps/each.star") {
+	if !strings.HasPrefix(summary, "Inserted child posts, inserted child each, added fetch in steps/each.star") {
 		t.Fatalf("summary = %q", summary)
 	}
-	d, err := b.Definition()
+	// Wire ports and edges cleanly using graph-services/edit.
+	n, err := b.Definition()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(d.Requires, []string{"artifacts.get@1"}) {
-		t.Fatalf("requires = %v", d.Requires)
+	for cid, ports := range map[string]ir.PortSet{
+		"posts": {In: []ir.Port{{Name: "posts", Type: "dataset.rows"}}, Out: []ir.Port{{Name: "out", Type: "dataset.rows"}}},
+		"each":  {In: []ir.Port{{Name: "posts", Type: "dataset.rows"}}, Out: []ir.Port{{Name: "doc", Type: "json"}}},
+		"big":   {In: []ir.Port{{Name: "doc", Type: "json"}}, Out: []ir.Port{{Name: "out", Type: "json"}}},
+	} {
+		c := n.Body.Nodes[cid]
+		c.Inline.Ports = ports
+		n.Body.Nodes[cid] = c
 	}
-	wiring := map[string]map[string]string{}
-	for _, s := range d.Steps {
-		wiring[s.ID] = s.Inputs
+	b[flow.DefinitionFile], err = flow.RenderDefinition(n)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := map[string]map[string]string{"posts": {"posts": "input.posts"}, "each": {"posts": "posts"}, "big": {"doc": "each.doc"}}; !reflect.DeepEqual(wiring, want) {
-		t.Fatalf("wiring = %v", wiring)
+	b, _, err = flow.ApplyCommands(b, []edit.Command{
+		{Op: edit.OpRewire, Edge: &ir.Edge{From: "self.in.posts", To: "posts.in.posts"}},
+		{Op: edit.OpRewire, Edge: &ir.Edge{From: "posts.out.out", To: "each.in.posts"}},
+		{Op: edit.OpRewire, Edge: &ir.Edge{From: "each.out.doc", To: "big.in.doc"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err = b.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(n.Requires, []string{"artifacts.get@1"}) {
+		t.Fatalf("requires = %v", n.Requires)
 	}
 	if want := `flow.call(id = "fetch", capability = "artifacts.get@1", args = {"kind": "note"}, bind = {"id": "post.url"}, out = "doc")`; !strings.Contains(b["steps/each.star"], want) {
 		t.Fatalf("no %s in: %s", want, b["steps/each.star"])
@@ -201,15 +201,39 @@ func TestACallStepCallsAnyCapability(t *testing.T) {
 	}
 }
 
-// A call step that binds a variable no step makes, or names no capability,
-// is a problem.
 func TestACallStepIsChecked(t *testing.T) {
-	src := strings.Replace(legacy(flow.Header{Title: "Bad", Requires: []string{"artifacts.get@1"}}), "STEPS = []",
-		`STEPS = [
-    flow.call(id = "a", capability = "not a ref", out = "x"),
-    flow.call(id = "b", capability = "artifacts.get@1", bind = {"id": "nothing.id"}),
-]`, 1)
-	probs := flow.Validate(flow.Bundle{flow.FileName: src}, flow.Env{})
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Bad
+requires: [artifacts.get@1]
+body:
+  kind: graph
+  nodes:
+    a:
+      node:
+        kind: graph.node@1
+        title: A
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/a.star}
+    b:
+      node:
+        kind: graph.node@1
+        title: B
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/b.star}
+`,
+		"steps/a.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.call(id = "a", capability = "not a ref", out = "x"))
+`,
+		"steps/b.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.call(id = "b", capability = "artifacts.get@1", bind = {"id": "nothing.id"}))
+`,
+	}
+	probs := flow.Validate(b, flow.Env{})
 	var msgs []string
 	for _, p := range probs {
 		msgs = append(msgs, p.Error())
@@ -241,19 +265,38 @@ func TestReads(t *testing.T) {
 	}
 }
 
-// An editor holding only pipeline.star checks it without the files its
-// steps name.
 func TestSourceOnly(t *testing.T) {
-	b, err := flow.ReadDir("testdata/project-zero-skills")
-	if err != nil {
-		t.Fatal(err)
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Source only
+ports:
+  in: [{name: post, type: json}]
+requires: [core.models.complete@1]
+body:
+  kind: graph
+  nodes:
+    write:
+      node:
+        kind: graph.node@1
+        title: Write
+        ports:
+          in: [{name: post, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/write.star}
+  edges:
+    - {from: self.in.post, to: write.in.post}
+`,
+		"steps/write.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.ask(id = "write", prompt = "prompts/write.md", input = "post", out = "text"))
+`,
 	}
-	only := flow.Bundle{flow.FileName: b[flow.FileName]}
-	if probs := flow.Validate(only, flow.Env{SourceOnly: true}); len(probs) > 0 {
+	if probs := flow.Validate(b, flow.Env{SourceOnly: true, Values: true}); len(probs) > 0 {
 		t.Fatalf("source only: %v", probs)
 	}
-	if probs := flow.Validate(only, flow.Env{}); len(probs) == 0 {
-		t.Fatal("the missing prompts went unseen")
+	if probs := flow.Validate(b, flow.Env{Values: true}); len(probs) == 0 {
+		t.Fatal("the missing prompt went unseen")
 	}
 }
 

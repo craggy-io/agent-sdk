@@ -9,25 +9,37 @@ import (
 	"github.com/craggy-io/agent-sdk/flow"
 )
 
-const datasetSrc = `load("@craggy/flow.star", "flow")
-
-pipeline(
-    title = "Techniques",
-    inputs = {"posts": flow.input("project-zero/posts", key = "slug")},
-    requires = ["core.packs.write@1"],
-)
-
-STEPS = [
-    flow.read(id = "posts", input = "posts"),
-    flow.dataset(id = "save_ds", over = "posts", collection = "techniques", key = "slug", type = "notes.technique@1", fields = "slug:string, score:float", text = "slug"),
-]
-
+func datasetBundle() flow.Bundle {
+	return flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Techniques
+ports:
+  in: [{name: posts, type: dataset.rows}]
+requires: [core.packs.write@1]
+meta:
+  inputs:
+    posts: {dataset: project-zero/posts, key: slug}
+body:
+  kind: graph
+  nodes:
+    save_ds:
+      node:
+        kind: graph.node@1
+        title: Save dataset
+        ports: {in: [{name: posts, type: dataset.rows}]}
+        body: {kind: leaf, carrier: {kind: script, ref: steps/save_ds.star}}
+  edges:
+    - {from: self.in.posts, to: save_ds.in.posts}
+`,
+		"steps/save_ds.star": `load("@craggy/flow.star", "flow")
 def run(ctx):
-    return flow.run(ctx, STEPS)
-`
+    return flow.step(ctx, flow.dataset(id = "save_ds", over = "posts", collection = "techniques", key = "slug", type = "notes.technique@1", fields = "slug:string, score:float", text = "slug"))
+`,
+	}
+}
 
 func TestDatasetWritesRowsAndSchema(t *testing.T) {
-	b := flow.Bundle{flow.FileName: datasetSrc}
+	b := datasetBundle()
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
 	}
@@ -40,8 +52,6 @@ func TestDatasetWritesRowsAndSchema(t *testing.T) {
 		written[c.Args["path"].(string)] = c.Args["text"].(string)
 		return map[string]any{}
 	})
-	// A row is a whole record: undeclared fields ride along, the
-	// run's _key bookkeeping doesn't.
 	if got := written["datasets/techniques.jsonl"]; got != "{\"extra\":\"carried whole\",\"score\":0.9,\"slug\":\"heap\"}\n{\"score\":1,\"slug\":\"xml\"}\n" {
 		t.Errorf("rows:\n%s", got)
 	}
@@ -62,23 +72,14 @@ func TestDatasetWritesRowsAndSchema(t *testing.T) {
 	if len(c.Text) != 1 || c.Text[0] != "slug" {
 		t.Errorf("text: %v", c.Text)
 	}
-	if c.Order != 1 {
-		t.Errorf("order: %d, want 1 (the step order)", c.Order)
-	}
 }
 
-// The declared-schema vocabulary: index flags, aliases and the type
-// title ride from the step into the collection's declaration, so a
-// host can generate a dataset type field-for-field as declared.
 func TestDatasetDeclaresIndexesAliasesAndTitle(t *testing.T) {
-	// The key (slug) and the text field are row paths, not declared
-	// fields, as in a craggy.dataset@1 type: declaring the fields
-	// "cwe, score" under key slug is fine.
-	src := strings.NewReplacer(
+	b := datasetBundle()
+	b["steps/save_ds.star"] = strings.NewReplacer(
 		`type = "notes.technique@1"`, `type = "notes.technique@1", type_title = "Technique notes"`,
 		`fields = "slug:string, score:float"`, `fields = "cwe:string:index, score:float", aliases = "{\"cwe\": {\"path\": \"cwe\", \"pattern\": \"CWE-[0-9]+\"}, \"url\": \"url\"}"`,
-	).Replace(datasetSrc)
-	b := flow.Bundle{flow.FileName: src}
+	).Replace(b["steps/save_ds.star"])
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
 	}
@@ -106,7 +107,8 @@ func TestDatasetDeclaresIndexesAliasesAndTitle(t *testing.T) {
 		`text = "slug")`:                                     `text = "slug", aliases = "{\"cwe\": {\"pattern\": \"x\"}}")`,
 		`fields = "slug:string, score:float", text = "slug"`: `fields = "slug:string, score:float", text = "slug", aliases = "not json"`,
 	} {
-		bad := flow.Bundle{flow.FileName: strings.Replace(datasetSrc, from, to, 1)}
+		bad := datasetBundle()
+		bad["steps/save_ds.star"] = strings.Replace(bad["steps/save_ds.star"], from, to, 1)
 		if probs := flow.Validate(bad, flow.Env{}); len(probs) == 0 {
 			t.Errorf("%s: no problem reported", to)
 		}
@@ -114,8 +116,8 @@ func TestDatasetDeclaresIndexesAliasesAndTitle(t *testing.T) {
 }
 
 func TestDatasetInfersFields(t *testing.T) {
-	src := strings.Replace(datasetSrc, `fields = "slug:string, score:float", text = "slug"`, ``, 1)
-	b := flow.Bundle{flow.FileName: src}
+	b := datasetBundle()
+	b["steps/save_ds.star"] = strings.Replace(b["steps/save_ds.star"], `, fields = "slug:string, score:float", text = "slug"`, ``, 1)
 	written := map[string]string{}
 	run(t, b, map[string]any{"posts": flow.Keyed([]map[string]any{{"slug": "a", "n": 2, "ok": true}}, "slug")}, func(c called) any {
 		written[c.Args["path"].(string)] = c.Args["text"].(string)
@@ -144,19 +146,19 @@ func TestDatasetIsChecked(t *testing.T) {
 		{`fields = "slug:string, score:float"`, `fields = "slug:float"`, `a key is a string or an int`},
 	}
 	for _, tc := range cases {
-		src := strings.Replace(datasetSrc, tc.from, tc.to, 1)
-		probs := flow.Validate(flow.Bundle{flow.FileName: src}, flow.Env{})
+		bad := datasetBundle()
+		bad["steps/save_ds.star"] = strings.Replace(bad["steps/save_ds.star"], tc.from, tc.to, 1)
+		probs := flow.Validate(bad, flow.Env{})
 		if len(probs) != 1 || !strings.Contains(probs[0].Error(), tc.want) {
 			t.Errorf("%s -> %s: problems %v, want %q", tc.from, tc.to, probs, tc.want)
 		}
 	}
-	// An edited collection is written back.
-	b, _, err := flow.Apply(flow.Bundle{flow.FileName: datasetSrc}, []flow.Op{{Op: "edit", ID: "save_ds", Set: map[string]json.RawMessage{"collection": json.RawMessage(`"skills"`)}}})
+	b, _, err := flow.Apply(datasetBundle(), []flow.Op{{Op: "edit", ID: "save_ds", Set: map[string]json.RawMessage{"collection": json.RawMessage(`"skills"`)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := b["steps/save_ds.star"]
-	if !strings.Contains(script, `flow.dataset(id = "save_ds", over = "posts", collection = "skills"`) || !strings.Contains(script, `, order = 1)`) {
+	if !strings.Contains(script, `flow.dataset(id = "save_ds", over = "posts", collection = "skills"`) {
 		t.Fatalf("round trip:\n%s", script)
 	}
 }
@@ -177,8 +179,9 @@ func TestReadDatasetFilesRefuses(t *testing.T) {
 
 func TestDatasetSchemaFile(t *testing.T) {
 	const schema = `{"type":"notes.technique@1","title":"Notes","collections":[{"name":"techniques","key":"info.slug","text":["info.label"],"embed":["info.label"],"history":{"mode":"all"},"fields":{"score":{"type":"int","path":"info.values[*]","reduce":"max","doc":"Peak","index":true}}}]}`
-	source := strings.Replace(datasetSrc, `key = "slug", type = "notes.technique@1", fields = "slug:string, score:float", text = "slug"`, `schema_file = "schemas/notes.json"`, 1)
-	b := flow.Bundle{flow.FileName: source, "schemas/notes.json": schema}
+	b := datasetBundle()
+	b["schemas/notes.json"] = schema
+	b["steps/save_ds.star"] = strings.Replace(b["steps/save_ds.star"], `key = "slug", type = "notes.technique@1", fields = "slug:string, score:float", text = "slug"`, `schema_file = "schemas/notes.json"`, 1)
 	if probs := flow.Validate(b, flow.Env{Served: func(string) bool { return true }}); len(probs) > 0 {
 		t.Fatal(probs)
 	}

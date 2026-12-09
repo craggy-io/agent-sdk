@@ -1,19 +1,19 @@
 module github.com/craggy-io/agent-sdk
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/craggy-io/capability-services v0.3.2-0.20261121145259-b684178b0a61
-	github.com/craggy-io/foundation-kit v0.0.0-20261124163628-67e444b42dd8
-	github.com/craggy-io/script-services v0.1.1-0.20261123223338-82c7316dff15
+	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0
+	github.com/craggy-io/capability-services v0.3.2-0.20261204095225-0f2beb688729
+	github.com/craggy-io/foundation-kit v0.0.0-20261205181341-f71a1a56060a
+	github.com/craggy-io/graph-services v0.0.0-20261209203044-78f255bac8d1
+	github.com/craggy-io/script-services v0.1.1-0.20261130095336-8963d3707423
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
-	go.yaml.in/yaml/v3 v3.0.4
 )
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/go-logr/logr v1.4.2 // indirect
@@ -31,8 +31,9 @@ require (
 	go.opentelemetry.io/otel v1.33.0 // indirect
 	go.opentelemetry.io/otel/metric v1.33.0 // indirect
 	go.opentelemetry.io/otel/trace v1.33.0 // indirect
+	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
-	golang.org/x/sync v0.20.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.42.0 // indirect
-	golang.org/x/text v0.27.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
