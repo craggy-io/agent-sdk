@@ -1,5 +1,5 @@
-github.com/craggy-io/agent-sdk v0.2.0 h1:p2D+eOu/FtDx0vzYH/XTneC8twouMVsLkiaVAhlbaUw=
-github.com/craggy-io/agent-sdk v0.2.0/go.mod h1:nkUlVsN4wWrlsdWWltQFlTw5JhdW9xCXGu67l/bcEOI=
+github.com/craggy-io/agent-sdk v0.3.2-0.20261210105233-36ed0ab2a9c5 h1:h6g0HwvNOyNA3uTfwjax7v/nyyAz4mv2eyJMj1eTXwE=
+github.com/craggy-io/agent-sdk v0.3.2-0.20261210105233-36ed0ab2a9c5/go.mod h1:Kxfm5fcSwjcqHM+1MqYRcATJItrQeLE8ruauWE66mmU=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=

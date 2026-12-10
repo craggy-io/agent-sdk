@@ -1,10 +1,10 @@
 module github.com/craggy-io/agent-sdk/adapters/tracesqlite
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/craggy-io/agent-sdk v0.2.0
-	github.com/craggy-io/foundation-kit/adapters/sqlite v0.0.0-20261107163733-af7e17b71fd2
+	github.com/craggy-io/agent-sdk v0.3.2-0.20261210105233-36ed0ab2a9c5
+	github.com/craggy-io/foundation-kit/adapters/sqlite v0.0.0-20261205181341-f71a1a56060a
 )
 
 require (

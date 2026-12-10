@@ -1,19 +1,20 @@
 module github.com/craggy-io/agent-sdk/examples/host
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/craggy-io/agent-sdk v0.2.1
+	github.com/craggy-io/agent-sdk v0.3.2-0.20261210105233-36ed0ab2a9c5
 	github.com/craggy-io/agent-sdk/adapters/configyaml v0.2.0
 	github.com/craggy-io/agent-sdk/adapters/tracesqlite v0.2.0
-	github.com/craggy-io/capability-services v0.3.2-0.20261107163912-cc133a193044
-	github.com/craggy-io/foundation-kit v0.0.0-20261116105501-654f585a41ed
+	github.com/craggy-io/capability-services v0.3.2-0.20261204095225-0f2beb688729
+	github.com/craggy-io/foundation-kit v0.0.0-20261205181341-f71a1a56060a
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 
 require (
-	github.com/craggy-io/foundation-kit/adapters/sqlite v0.0.0-20261107163733-af7e17b71fd2 // indirect
-	github.com/craggy-io/script-services v0.1.1-0.20261116105526-a5a6e2565939 // indirect
+	github.com/craggy-io/foundation-kit/adapters/sqlite v0.0.0-20261205181341-f71a1a56060a // indirect
+	github.com/craggy-io/graph-services v0.0.0-20261210104639-33253db58c94 // indirect
+	github.com/craggy-io/script-services v0.1.1-0.20261130095336-8963d3707423 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -26,7 +27,7 @@ require (
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect

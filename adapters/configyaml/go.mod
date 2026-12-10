@@ -1,9 +1,9 @@
 module github.com/craggy-io/agent-sdk/adapters/configyaml
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/craggy-io/agent-sdk v0.2.0
+	github.com/craggy-io/agent-sdk v0.3.2-0.20261210105233-36ed0ab2a9c5
 	gopkg.in/yaml.v3 v3.0.1
 )
 
