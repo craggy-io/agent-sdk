@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/craggy-io/agent-sdk/flow"
+	"github.com/craggy-io/graph-services/edit"
 )
 
 // references are the pipelines under testdata, by folder name.
@@ -18,35 +19,68 @@ func references(t *testing.T) map[string]flow.Bundle {
 	return map[string]flow.Bundle{"project-zero-skills": b}
 }
 
-// Every reference pipeline opens as a flow and is written back byte for byte
-// when nothing was edited.
+// Every reference pipeline opens as a canonical flow.yaml definition, and each
+// step script round-trips byte for byte through ScriptStep/SetScriptStep and JSON.
 func TestReferencePipelinesRoundTripByteForByte(t *testing.T) {
 	for name, b := range references(t) {
-		src := []byte(b[flow.FileName])
-		fl, err := flow.ReadFlow(src)
+		if !b.IsDefinition() {
+			t.Fatalf("%s: missing %s", name, flow.DefinitionFile)
+		}
+		if _, legacy := b[flow.FileName]; legacy {
+			t.Fatalf("%s: unexpected legacy %s", name, flow.FileName)
+		}
+		n, err := b.Definition()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !fl.HasSteps() || len(fl.Steps) == 0 {
-			t.Fatalf("%s: no steps", name)
-		}
-		if fl.Steps[0].Line != 11 || fl.Steps[1].Steps()[0].Line != 17 {
-			t.Fatalf("%s: lines %d, %d", name, fl.Steps[0].Line, fl.Steps[1].Steps()[0].Line)
-		}
-		if got := string(fl.Source(fl.Steps)); got != string(src) {
-			t.Fatalf("%s: written back differently:\n%s", name, got)
-		}
-		// Through JSON, as the UI sends a flow back.
-		data, err := json.Marshal(fl.Steps)
+		rendered, err := flow.RenderDefinition(n)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: render: %v", name, err)
 		}
-		var back []*flow.Step
-		if err := json.Unmarshal(data, &back); err != nil {
-			t.Fatal(err)
+		again, err := flow.ReadDefinition([]byte(rendered))
+		if err != nil {
+			t.Fatalf("%s: re-read: %v", name, err)
 		}
-		if got := string(fl.Source(back)); got != string(src) {
-			t.Fatalf("%s: a flow sent back through JSON was written differently:\n%s", name, got)
+		if len(again.ChildOrder()) != len(n.ChildOrder()) || len(again.Body.Edges) != len(n.Body.Edges) {
+			t.Fatalf("%s: definition round-trip mismatch:\n%s", name, rendered)
+		}
+		steps := b.FlowSteps()
+		if len(steps) == 0 {
+			t.Fatalf("%s: no script steps", name)
+		}
+		for _, cid := range n.ChildOrder() {
+			car := flow.ChildCarrier(n.Body.Nodes[cid])
+			if car == nil || car.Kind != flow.RunScript {
+				continue
+			}
+			src := b[car.Ref]
+			s, ok := flow.ScriptStep(car.Ref, src)
+			if !ok {
+				t.Fatalf("%s: %s: expected flow step script", name, car.Ref)
+			}
+			got, err := flow.SetScriptStep(car.Ref, src, s)
+			if err != nil {
+				t.Fatalf("%s: %s: %v", name, car.Ref, err)
+			}
+			if got != src {
+				t.Fatalf("%s: %s written back differently:\n%s", name, car.Ref, got)
+			}
+			// Through JSON, as the UI sends a step back.
+			data, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var back flow.Step
+			if err := json.Unmarshal(data, &back); err != nil {
+				t.Fatal(err)
+			}
+			got, err = flow.SetScriptStep(car.Ref, src, &back)
+			if err != nil {
+				t.Fatalf("%s: %s: %v", name, car.Ref, err)
+			}
+			if got != src {
+				t.Fatalf("%s: %s sent back through JSON was written differently:\n%s", name, car.Ref, got)
+			}
 		}
 	}
 }
@@ -126,8 +160,30 @@ def run(ctx):
 }
 
 func TestReferencePipelinesValidate(t *testing.T) {
+	for name, b := range references(t) {
+		if probs := flow.Validate(b, env()); len(probs) > 0 {
+			t.Fatalf("%s: problems: %v", name, probs)
+		}
+	}
 	if probs := flow.Validate(canonicalSkillsFlow(), env()); len(probs) > 0 {
 		t.Fatalf("problems: %v", probs)
+	}
+}
+
+func TestIsGraphOp(t *testing.T) {
+	for _, op := range []edit.OpKind{
+		edit.OpWrap, edit.OpUnwrap, edit.OpInsert, edit.OpRemove, edit.OpRewire,
+		edit.OpExposeSocket, edit.OpTightenSeal, edit.OpSetWhen, edit.OpAddGate,
+		edit.OpSetLimits, edit.OpSetContext,
+	} {
+		if !flow.IsGraphOp(string(op)) {
+			t.Errorf("IsGraphOp(%q) = false, want true", op)
+		}
+	}
+	for _, op := range []string{"add", "edit", "file", "input", "title", ""} {
+		if flow.IsGraphOp(op) {
+			t.Errorf("IsGraphOp(%q) = true, want false", op)
+		}
 	}
 }
 

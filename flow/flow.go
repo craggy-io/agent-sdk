@@ -10,17 +10,15 @@ import (
 	"strings"
 
 	"go.starlark.net/syntax"
-
-	"github.com/craggy-io/script-services/dialect"
 )
 
-// Step is one step of a flow: a call to flow.<kind>(...) in STEPS. Args keep
-// the order they were written in, so a flow read from a file writes back
-// byte for byte.
+// Step is one flow step: a call to flow.<kind>(...) inside a step's Starlark
+// script. Args keep the order they were written in, so a step read from a
+// script writes back byte for byte.
 type Step struct {
 	Kind string
 	Args []Arg
-	// Line is where the step is written in pipeline.star, from 1; 0 for a
+	// Line is where the step is written in the script, from 1; 0 for a
 	// step that came as JSON.
 	Line int
 }
@@ -32,7 +30,7 @@ type Arg struct {
 	Value any
 }
 
-// Ref names a function defined in pipeline.star: a Code step's fn.
+// Ref names a function defined in Starlark: a Code step's fn.
 type Ref string
 
 // Get returns an argument's value.
@@ -92,55 +90,6 @@ func (s *Step) order() {
 		}
 		return ri < rj
 	})
-}
-
-// Flow is pipeline.star read as steps.
-type Flow struct {
-	// Steps is STEPS. Nil when the file has no STEPS list: the whole run()
-	// is then one Code step.
-	Steps []*Step `json:"steps"`
-	// Functions are the functions the file defines, by name, with their
-	// source: what a Code step shows.
-	Functions map[string]string `json:"functions"`
-	// span is where STEPS sits in the source, in bytes.
-	start, end int
-	src        []byte
-}
-
-// ErrNoSteps is a file without a STEPS list.
-var ErrNoSteps = fmt.Errorf("pipeline: no STEPS list")
-
-// ReadFlow parses pipeline.star and reads its STEPS list.
-func ReadFlow(src []byte) (*Flow, error) {
-	f, err := dialect.Parse(FileName, src)
-	if err != nil {
-		return nil, err
-	}
-	fl := &Flow{Functions: map[string]string{}, src: src, start: -1}
-	lines := lineOffsets(src)
-	for _, stmt := range f.Stmts {
-		switch st := stmt.(type) {
-		case *syntax.DefStmt:
-			a, b := st.Span()
-			fl.Functions[st.Name.Name] = string(src[offset(src, lines, a):offset(src, lines, b)])
-		case *syntax.AssignStmt:
-			id, ok := st.LHS.(*syntax.Ident)
-			if !ok || id.Name != "STEPS" || st.Op != syntax.EQ {
-				continue
-			}
-			list, ok := st.RHS.(*syntax.ListExpr)
-			if !ok {
-				return nil, fmt.Errorf("pipeline: STEPS must be a list of flow steps")
-			}
-			steps, err := readSteps(list)
-			if err != nil {
-				return nil, err
-			}
-			a, b := st.Span()
-			fl.Steps, fl.start, fl.end = steps, offset(src, lines, a), offset(src, lines, b)
-		}
-	}
-	return fl, nil
 }
 
 func readSteps(list *syntax.ListExpr) ([]*Step, error) {
@@ -298,25 +247,6 @@ func decodeRune(b []byte) (rune, int) {
 	}
 	return r[0], len(string(r[0]))
 }
-
-// Source is the file with STEPS replaced by steps written canonically. A file
-// without STEPS gets the list appended. Everything else is kept byte for byte.
-func (fl *Flow) Source(steps []*Step) []byte {
-	text := "STEPS = " + renderSteps(steps, 0)
-	var b bytes.Buffer
-	if fl.start < 0 {
-		b.Write(bytes.TrimRight(fl.src, "\n"))
-		b.WriteString("\n\n" + text + "\n")
-		return b.Bytes()
-	}
-	b.Write(fl.src[:fl.start])
-	b.WriteString(text)
-	b.Write(fl.src[fl.end:])
-	return b.Bytes()
-}
-
-// HasSteps reports a file with a STEPS list.
-func (fl *Flow) HasSteps() bool { return fl.start >= 0 }
 
 const indentUnit = "    "
 

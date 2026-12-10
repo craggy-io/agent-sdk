@@ -1,6 +1,8 @@
 # Plan: one flow library for Studio and the harness
 
-Status: built (2026-11-21). Section 6 records what was done. On 2026-11-30 the format changed: a pipeline is `pipeline.yaml`, declaring its steps and their wiring, with a Starlark script per step; `STEPS` in `pipeline.star` is the legacy form, still run as written and translated on its first edit ([flow.md](flow.md)).
+> **Historical document.** This plan recorded the initial consolidation of Studio and harness pipeline code (built 2026-11-21). Both the legacy `pipeline.star` `STEPS` format and the intermediate `pipeline.yaml` format have since been retired in favor of canonical `flow.yaml` (`core.flow@1`) built on `github.com/craggy-io/graph-services` (see [flow.md](flow.md)).
+
+Status: superseded by canonical `core.flow@1` (`flow.yaml`); Section 6 records the original 2026-11-21 cut-over.
 
 ## 1. Why
 

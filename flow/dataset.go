@@ -323,21 +323,3 @@ func ReadDatasetFiles(files map[string]string) ([]DatasetCollection, error) {
 	}
 	return out, nil
 }
-
-// DatasetTypeOf is the type the flow's dataset steps declare, "" when
-// the flow saves no dataset or names none. Two steps naming different
-// types is a problem the caller reports.
-func DatasetSteps(fl *Flow) []*Step {
-	var out []*Step
-	var walk func(steps []*Step)
-	walk = func(steps []*Step) {
-		for _, s := range steps {
-			if s.Kind == Dataset {
-				out = append(out, s)
-			}
-			walk(s.Steps())
-		}
-	}
-	walk(fl.Steps)
-	return out
-}

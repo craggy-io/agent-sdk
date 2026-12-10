@@ -1,0 +1,104 @@
+kind: core.flow@1
+id: project-zero-skills
+title: Project Zero exploitation skills
+description: Finds the exploitation techniques in each Project Zero post, merges the same technique across posts and writes a SKILL.md for each.
+archetype: craggy.flow@1
+ports:
+  in:
+    - name: posts
+      type: dataset.rows
+requires:
+  - core.workflows.run@1
+  - core.models.complete@1
+  - core.packs.write@1
+body:
+  kind: graph
+  nodes:
+    posts:
+      id: posts
+      node:
+        kind: graph.node@1
+        title: Project Zero posts since 2019
+        ports:
+          in:
+            - name: posts
+              type: dataset.rows
+          out:
+            - name: posts
+              type: dataset.rows
+        body:
+          kind: leaf
+          carrier:
+            kind: script
+            ref: steps/posts.star
+    each_post:
+      id: each_post
+      node:
+        kind: graph.node@1
+        title: each_post
+        ports:
+          in:
+            - name: posts
+              type: dataset.rows
+          out:
+            - name: techniques
+              type: json
+        body:
+          kind: leaf
+          carrier:
+            kind: script
+            ref: steps/each_post.star
+    by_technique:
+      id: by_technique
+      node:
+        kind: graph.node@1
+        title: Merge the same technique
+        ports:
+          in:
+            - name: techniques
+              type: json
+          out:
+            - name: skills
+              type: json
+        body:
+          kind: leaf
+          carrier:
+            kind: script
+            ref: steps/by_technique.star
+    each_skill:
+      id: each_skill
+      node:
+        kind: graph.node@1
+        title: each_skill
+        ports:
+          in:
+            - name: skills
+              type: json
+          out:
+            - name: text
+              type: json
+        body:
+          kind: leaf
+          carrier:
+            kind: script
+            ref: steps/each_skill.star
+  order:
+    - posts
+    - each_post
+    - by_technique
+    - each_skill
+  edges:
+    - from: self.in.posts
+      to: posts.in.posts
+    - from: posts.out.posts
+      to: each_post.in.posts
+    - from: each_post.out.techniques
+      to: by_technique.in.techniques
+    - from: by_technique.out.skills
+      to: each_skill.in.skills
+meta:
+  inputs:
+    posts:
+      dataset: project-zero/posts
+      key: url
+      where: published >= '2019-01-01'

@@ -172,7 +172,7 @@ func (st *editState) applyOne(op Op) error {
 	if op.Command != nil {
 		return st.applyGraphCmd(*op.Command)
 	}
-	if isGraphOp(op.Op) {
+	if IsGraphOp(op.Op) {
 		return st.applyGraphOp(op)
 	}
 	switch op.Op {
@@ -192,6 +192,12 @@ func (st *editState) applyOne(op Op) error {
 	default:
 		return fmt.Errorf("unknown op %q", op.Op)
 	}
+}
+
+// IsGraphOp reports whether kind names a structural graph-services/edit
+// operation supported by Apply.
+func IsGraphOp(kind string) bool {
+	return isGraphOp(kind)
 }
 
 func isGraphOp(op string) bool {
@@ -480,7 +486,7 @@ func (st *editState) applyFile(op Op) error {
 		return err
 	}
 	switch {
-	case op.Path == FileName || op.Path == "pipeline.yaml":
+	case op.Path == FileName:
 		return fmt.Errorf("a flow is declared in %s, and its scripts do the work: it has no %s", DefinitionFile, op.Path)
 	case op.Path == DefinitionFile:
 		if op.Text == nil {

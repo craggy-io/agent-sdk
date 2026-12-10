@@ -1,13 +1,11 @@
-"""Running a pipeline, and the flow steps a step's script may run.
+"""Running a flow, and the flow steps a step's script may run.
 
-A pipeline's pipeline.yaml declares its steps; the host runs the program
-agent-sdk flow makes from it (Bundle.Program), which hands
+A flow's flow.yaml declares its nodes and edges; for script-only flows the host
+runs the program agent-sdk flow makes from it (Bundle.Program), which hands
 flow.run_pipeline the steps in order, each with its script's run and the
 sources it takes. A step's script may do its work in any Starlark, or run
 one flow step over what its step takes with flow.step(ctx, flow.<kind>(...)).
 
-A legacy pipeline.star lists flow steps in STEPS and runs them with
-flow.run(ctx, STEPS); pinned copies of one still run that way.
 Each flow step is a plain dict, so a host can read it back and write it
 out again (agent-sdk flow, docs/flow.md). Flow steps read and write
 named variables: an input's rows, an agent's output, a group. A step inside a
@@ -15,7 +13,7 @@ For each sees the loop's item; what it outputs is gathered into a list of the
 same name once the loop ends.
 
 The named steps call harness capabilities (core.models.complete@1, core.models.decide@1,
-core.models.embed@1, core.workflows.run@1, core.packs.write@1), so a pipeline
+core.models.embed@1, core.workflows.run@1, core.packs.write@1), so a flow
 that runs in Craggy Studio runs in the harness unchanged; flow.call calls any
 other capability the host serves. Progress goes out as print() lines starting
 "flow:", which the host reads to show each step.
@@ -705,34 +703,10 @@ def _each(ctx, s, env, own = True):
                 frame["child"][name] = out
             frame["j"] += 1
 
-def _run(ctx, steps):
-    """Runs a flow. Returns the variables it made, for tests and the Code tab."""
-    env = {}
-    datasets = 0
-    for s in steps:
-        if s["kind"] == "for_each":
-            _emit({"step": s["id"]})
-            _each(ctx, s, env)
-            continue
-        _emit({"step": s["id"]})
-        order = 0
-        if s["kind"] == "dataset":
-            # A collection's place among its dataset's collections,
-            # in step order, so the type a host generates from the
-            # pack stands as the pipeline declared it.
-            datasets += 1
-            order = datasets
-        out = _leaf(ctx, s, env, [], order)
-        name = _output(s)
-        if name:
-            env[name] = out
-        _emit({"done": s["id"], "count": _count(out) if name else 1})
-    return {k: _count(v) for k, v in env.items()}
-
-# --- a pipeline defined in pipeline.yaml ---
+# --- a flow defined in flow.yaml ---
 
 def _one(ctx, s, order = 0):
-    """Runs one flow step inside a pipeline step's script, over what that
+    """Runs one flow step inside a flow step's script, over what that
     step takes (ctx["inputs"]). Returns what the flow step outputs; a For
     each returns a dict of the lists it gathers, by name."""
     env = dict(ctx["inputs"])
@@ -763,7 +737,7 @@ def _source(ctx, outs, src):
     return v
 
 def _run_pipeline(ctx, plan, scripts):
-    """Runs the steps of pipeline.yaml in the order given, each step's
+    """Runs the steps of flow.yaml in the order given, each step's
     script with what it takes, and keeps each output for the steps after.
     Returns how many items each step made."""
     outs = {}
@@ -803,5 +777,4 @@ flow = struct(
     dataset = _dataset,
     call = _call_step,
     code = _code,
-    run = _run,
 )

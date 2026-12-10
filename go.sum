@@ -42,8 +42,8 @@ github.com/craggy-io/capability-services v0.3.2-0.20261204095225-0f2beb688729 h1
 github.com/craggy-io/capability-services v0.3.2-0.20261204095225-0f2beb688729/go.mod h1:zxeJsNvalYg3Co/wK1cZEzDJ6zA4zieFdyQiZomuEyM=
 github.com/craggy-io/foundation-kit v0.0.0-20261205181341-f71a1a56060a h1:OVVkkQXnC32SomtoRAUVbfVor3PUjBAhM5AzMTdYqGE=
 github.com/craggy-io/foundation-kit v0.0.0-20261205181341-f71a1a56060a/go.mod h1:grT6r7EVfoxyZ6/GiQuocUvqLOCAsMSh5oOwdzwuHdg=
-github.com/craggy-io/graph-services v0.0.0-20261210001519-314525fc1cca h1:B1NmKMaYF8v9vo7TejkbqJa1GDGGT+pNz48PFGcaqfY=
-github.com/craggy-io/graph-services v0.0.0-20261210001519-314525fc1cca/go.mod h1:N50cwpFKF0WdQNGZ5/Cg7dVjnqG1zSxeLYjAYYxOZQY=
+github.com/craggy-io/graph-services v0.0.0-20261210104639-33253db58c94 h1:wW5xNOvZtrSv6bz5Oaod8UNKtx+yDJznryrHYAE2D3Y=
+github.com/craggy-io/graph-services v0.0.0-20261210104639-33253db58c94/go.mod h1:N50cwpFKF0WdQNGZ5/Cg7dVjnqG1zSxeLYjAYYxOZQY=
 github.com/craggy-io/script-services v0.1.1-0.20261130095336-8963d3707423 h1:8QmlXZoZ5MM9ACK0k3+hTNW1LblX9msid5HpGNgcBa4=
 github.com/craggy-io/script-services v0.1.1-0.20261130095336-8963d3707423/go.mod h1:XnpOJSKSyqO9uoW/UEsVHr3NDSANkY7xY4i+ctm1pHw=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=

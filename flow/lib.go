@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// Lib is the Starlark library every pipeline loads as Module: the runner
+// Lib is the Starlark library every flow loads as Module: the runner
 // of a definition's steps (flow.run_pipeline, which Program calls), a
-// function per flow step kind, flow.step, which runs one flow step in a
-// step's script, and flow.run, which runs a legacy pipeline's STEPS. Its steps call capabilities
+// function per flow step kind, and flow.step, which runs one flow step in a
+// step's script. Its steps call capabilities
 // with the host's call(ref, **args) built-in and report progress with
 // print() lines that ReadEvent reads. It also needs struct and json among
 // the host's built-ins.

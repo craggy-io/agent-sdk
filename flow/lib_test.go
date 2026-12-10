@@ -247,17 +247,17 @@ def run(ctx):
 }
 
 func TestReads(t *testing.T) {
-	fl, err := flow.ReadFlow([]byte(`STEPS = [
-    flow.save(id = "s", path = "skills/{skill.slug}/{lang}.md", text = "text"),
-    flow.call(id = "c", capability = "a.b@1", bind = {"y": "post.url", "x": "doc"}, out = "z"),
-    flow.ask(id = "a", prompt = "p.md", input = "post", out = "answer"),
-]
-`))
-	if err != nil {
-		t.Fatal(err)
+	scripts := []string{
+		`def run(ctx): return flow.step(ctx, flow.save(id = "s", path = "skills/{skill.slug}/{lang}.md", text = "text"))`,
+		`def run(ctx): return flow.step(ctx, flow.call(id = "c", capability = "a.b@1", bind = {"y": "post.url", "x": "doc"}, out = "z"))`,
+		`def run(ctx): return flow.step(ctx, flow.ask(id = "a", prompt = "p.md", input = "post", out = "answer"))`,
 	}
 	var got []string
-	for _, s := range fl.Steps {
+	for i, src := range scripts {
+		s, ok := flow.ScriptStep(fmt.Sprintf("steps/s%d.star", i), src)
+		if !ok {
+			t.Fatalf("script %d did not parse as flow step", i)
+		}
 		got = append(got, strings.Join(s.Reads(), ","))
 	}
 	if strings.Join(got, " ") != "skill,lang,text doc,post post" {

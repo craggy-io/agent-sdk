@@ -16,11 +16,7 @@ import (
 // the steps in topological Order with the wired sources each takes.
 func (b Bundle) Program() (string, error) {
 	if !b.IsDefinition() {
-		src, ok := b[FileName]
-		if !ok {
-			return "", fmt.Errorf("flow: the flow has neither %s nor %s", DefinitionFile, FileName)
-		}
-		return src, nil
+		return "", fmt.Errorf("flow: the flow has no %s", DefinitionFile)
 	}
 	n, err := b.Definition()
 	if err != nil {
