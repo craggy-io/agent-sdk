@@ -212,3 +212,49 @@ func TestLive(t *testing.T) {
 		t.Fatalf("%+v", resp)
 	}
 }
+
+// A thinking block the API refuses as written in another conversation (the
+// system prompt has changed since) is left out and the request sent again.
+func TestSampleDropsThinkingBoundToAnotherConversation(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if len(bodies) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `+"`signature` in `thinking`"+` block. The block is bound to a different conversation."}}`)
+			return
+		}
+		sse(w)
+	}))
+	defer srv.Close()
+	details, _ := json.Marshal([]thinkingBlock{{Type: "thinking", Thinking: "before", Signature: "s0"}})
+	items := []model.Item{
+		{Kind: model.KindSystem, Text: "new prompt"},
+		{Kind: model.KindUser, Text: "hi"},
+		{Kind: model.KindAssistant, Text: "hello", Reasoning: &model.Reasoning{Details: details}},
+		{Kind: model.KindUser, Text: "again"},
+	}
+	resp, err := New("k", WithBaseURL(srv.URL)).Sample(context.Background(), model.Request{Model: "claude-sonnet-5-5", Items: items}, nil)
+	if err != nil {
+		t.Fatalf("Sample: %v", err)
+	}
+	if resp.Item.Text != "Checking." {
+		t.Errorf("answer %q", resp.Item.Text)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("%d requests, want 2", len(bodies))
+	}
+	first := bodies[0]["messages"].([]any)[1].(map[string]any)["content"].([]any)
+	second := bodies[1]["messages"].([]any)[1].(map[string]any)["content"].([]any)
+	if first[0].(map[string]any)["type"] != "thinking" {
+		t.Errorf("first request sent no thinking: %v", first)
+	}
+	if len(second) != 1 || second[0].(map[string]any)["type"] != "text" {
+		t.Errorf("second request still carries thinking: %v", second)
+	}
+	if items[2].Reasoning == nil || len(items[2].Reasoning.Details) == 0 {
+		t.Error("the caller's items were changed")
+	}
+}

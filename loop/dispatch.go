@@ -341,6 +341,8 @@ func (r *runner) invoke(ctx context.Context, name string, args json.RawMessage) 
 			CallID string `json:"call_id"`
 			Offset int    `json:"offset"`
 			Limit  int    `json:"limit"`
+			Path   string `json:"path"`
+			Find   string `json:"find"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return invalidArgs(err), nil
@@ -353,7 +355,7 @@ func (r *runner) invoke(ctx context.Context, name string, args json.RawMessage) 
 			if !ok {
 				return model.Fail(model.CodeNotFound, "unknown_call_id", "unknown call_id: %s", a.CallID), nil
 			}
-			return r.resultPage(full, a.Offset, a.Limit), nil
+			return r.resultPart(full, a.Path, a.Find, a.Offset, a.Limit), nil
 		}
 		r.spillMu.Lock()
 		full, ok := r.spills[a.Handle]
@@ -368,7 +370,7 @@ func (r *runner) invoke(ctx context.Context, name string, args json.RawMessage) 
 		if !ok {
 			return model.Fail(model.CodeNotFound, "unknown_handle", "unknown result handle: %s", a.Handle), nil
 		}
-		return r.resultPage(full, a.Offset, a.Limit), nil
+		return r.resultPart(full, a.Path, a.Find, a.Offset, a.Limit), nil
 	case name == toolsLoadName && r.progressive:
 		return r.runToolsLoad(args), nil
 	case r.isDelegateTool(name):
@@ -409,6 +411,32 @@ func runToolSafely(ctx context.Context, fn func(context.Context) (model.ToolResu
 	return res
 }
 
+// resultPart is what result_read answers with: where find is in full, or
+// the part of a JSON result at path (paged by offset and limit when it is
+// itself large, and said to be so), or else a page of full.
+func (r *runner) resultPart(full, path, find string, offset, limit int) model.ToolResult {
+	if find != "" {
+		return model.ToolResult{Text: findIn(full, find)}
+	}
+	if path == "" {
+		return r.resultPage(full, offset, limit)
+	}
+	part, err := jsonAt(full, path)
+	if err != nil {
+		return model.Fail(model.CodeInvalid, "invalid_args", "%v", err)
+	}
+	page := r.resultPage(part, offset, limit)
+	if page.IsError || len(page.Text) == len(part) {
+		return page
+	}
+	note := fmt.Sprintf("\n[%s is %d bytes and this is %d of them from offset %d; page it with offset", path, len(part), len(page.Text), offset)
+	if outline := jsonOutline(part); outline != "" {
+		note += ", or pass a longer path. It holds:\n" + outline
+	}
+	page.Text += note + "]"
+	return page
+}
+
 // resultPage is one result_read page of full: limit bytes from offset,
 // tool_result_bytes when limit is unset.
 func (r *runner) resultPage(full string, offset, limit int) model.ToolResult {
@@ -443,11 +471,18 @@ func (r *runner) truncateAndSpill(ctx context.Context, c model.ToolCall, text st
 			r.spillMu.Unlock()
 		}
 	}
+	// What the marker says of a JSON result comes out of the room for
+	// the result's own bytes, so a cut result is never over the limit.
+	marker := fmt.Sprintf("result_read(handle=%q) pages the rest", handle)
+	if outline := jsonOutline(text); outline != "" && len(outline) < limit/2 {
+		marker = fmt.Sprintf("result_read(handle=%q, path=…) returns one part of it by its path (\"a.0.b\"), find=… says where a text is, offset pages it. The result is JSON and holds:\n%s\n", handle, outline)
+		limit -= len(outline)
+	}
 	head := limit / 2
 	tail := limit - head
 	elided := len(text) - head - tail
 	return validHead(text, head) +
-		fmt.Sprintf("\n[… %d bytes elided; result_read(handle=%q) pages the rest]\n", elided, handle) +
+		fmt.Sprintf("\n[… %d bytes elided; %s]\n", elided, marker) +
 		validTail(text, tail)
 }
 

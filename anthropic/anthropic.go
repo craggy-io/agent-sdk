@@ -68,7 +68,48 @@ func Normalize(id string) string {
 }
 
 // Sample streams one completion (§8). onDelta may be nil.
+//
+// Claude binds a thinking block to the conversation it was written in,
+// system prompt included, and refuses a request that sends one back under
+// another. A thread outlives the prompt it began under (an agent's
+// definition changes, a plugin is updated), so a request refused for that
+// is sent once more without the thinking of earlier answers: the API
+// allows a thinking block to be left out, and the thread goes on.
 func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(model.Delta)) (model.Response, error) {
+	resp, err := c.sample(ctx, req, onDelta)
+	if err == nil || !thinkingUnbound(err) {
+		return resp, err
+	}
+	return c.sample(ctx, withoutThinking(req), onDelta)
+}
+
+// thinkingUnbound reports whether err is the API refusing a thinking block
+// because the conversation before it is no longer the one it was written
+// in. Nothing has been streamed when it is: the request was refused whole.
+func thinkingUnbound(err error) bool {
+	var e *model.Error
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return false
+	}
+	low := strings.ToLower(e.Message)
+	return strings.Contains(low, "thinking") && strings.Contains(low, "signature")
+}
+
+// withoutThinking is req with no answer's thinking sent back. The items
+// are copied: the stored transcript keeps what each answer carried.
+func withoutThinking(req model.Request) model.Request {
+	items := make([]model.Item, len(req.Items))
+	copy(items, req.Items)
+	for i := range items {
+		if items[i].Kind == model.KindAssistant && items[i].Reasoning != nil && len(items[i].Reasoning.Details) > 0 {
+			items[i].Reasoning = &model.Reasoning{Text: items[i].Reasoning.Text}
+		}
+	}
+	req.Items = items
+	return req
+}
+
+func (c *Client) sample(ctx context.Context, req model.Request, onDelta func(model.Delta)) (model.Response, error) {
 	params, err := BuildParams(req)
 	if err != nil {
 		return model.Response{}, err

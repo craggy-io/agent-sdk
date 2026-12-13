@@ -357,8 +357,8 @@ func (r *runner) builtinTools() []model.Tool {
 	// cache (tools precede the conversation in the request).
 	if r.policy.ToolResultBytes > 0 {
 		out = append(out, model.Tool{Name: "result_read", Effect: "read-only",
-			Description: "Page a truncated result by its marker's handle, or a cleared one by its call_id.",
-			Schema:      json.RawMessage(`{"type":"object","properties":{"handle":{"type":"string"},"call_id":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"additionalProperties":false}`)})
+			Description: "Read a truncated result by its marker's handle, or a cleared one by its call_id: a page (offset, limit), one part of a JSON result (path, as attempts.1.state), or where a text is in it (find).",
+			Schema:      json.RawMessage(`{"type":"object","properties":{"handle":{"type":"string"},"call_id":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"path":{"type":"string"},"find":{"type":"string"}},"additionalProperties":false}`)})
 	}
 	if r.progressive {
 		out = append(out, toolsLoadTool())

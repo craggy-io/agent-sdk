@@ -739,7 +739,7 @@ func TestCompactionMultiRoundSupersede(t *testing.T) {
 				ToolResultBytes: 1 << 20,
 			},
 			Profile:       config.Profile{Model: "scripted", MaxOutputTokens: 10},
-			ContextWindow: 680, // two rounds, with result_read always advertised
+			ContextWindow: 760, // two rounds, with result_read always advertised
 		})
 	if err != nil {
 		t.Fatal(err)
