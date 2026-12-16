@@ -9,7 +9,6 @@ import (
 
 	starjson "go.starlark.net/lib/json"
 	"go.starlark.net/starlark"
-	"go.starlark.net/starlarkstruct"
 
 	"github.com/craggy-io/agent-sdk/flow"
 	"github.com/craggy-io/graph-services/edit"
@@ -54,14 +53,11 @@ func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) (
 		raw, _ := json.Marshal(answer(c))
 		return starjson.Module.Members["decode"].(*starlark.Builtin).CallInternal(nil, starlark.Tuple{starlark.String(raw)}, nil)
 	})
-	pre := starlark.StringDict{
-		"call":   call,
-		"struct": starlark.NewBuiltin("struct", starlarkstruct.Make),
-		"json":   starjson.Module,
-		"pipeline": starlark.NewBuiltin("pipeline", func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
-			return starlark.None, nil
-		}),
-	}
+	pre := flow.Builtins()
+	pre["call"] = call
+	pre["pipeline"] = starlark.NewBuiltin("pipeline", func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+		return starlark.None, nil
+	})
 	mods := b.Modules()
 	loaded := map[string]starlark.StringDict{}
 	thread := &starlark.Thread{Print: func(_ *starlark.Thread, msg string) {

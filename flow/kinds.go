@@ -61,6 +61,9 @@ var (
 // Call is the kind that calls any capability.
 const Call = "call"
 
+// Dedup is the kind that merges duplicate items (DedupModule runs it).
+const Dedup = "dedup"
+
 // Kinds are the step kinds, in the order an Add a step menu lists them.
 var Kinds = []Kind{
 	{Name: "read", Label: "Read data", Capability: "data.remote.sql@1", Tone: "info", Detail: "Rows of one of the pipeline's inputs.",
@@ -90,6 +93,9 @@ var Kinds = []Kind{
 		Params: []Param{idParam, titleParam, req("over", "var", "Over"), req("by", "string", "By"), req("out", "var", "Output")}},
 	{Name: "sort", Label: "Sort", Tone: "neutral", Detail: "Sorts items by a field. Free.",
 		Params: []Param{idParam, titleParam, req("over", "var", "Over"), req("by", "string", "By"), p("desc", "bool", "Largest first", false)}},
+	{Name: Dedup, Label: "Deduplicate", Tone: "neutral", Detail: "Merges items that are the same thing into one per cluster: items sharing a normalised value of any keys field (DOIs without https://doi.org/, arXiv ids without their version), the same normalised text, or embeddings whose cosine reaches the threshold, transitively. With prior (rows of an earlier run, read as previous:<collection>), an item matching a prior row takes its cluster and is new: false. Each output item is its cluster's first item with cluster, members and new. Free; vectors compare every pair, so at most about 5,000 items.",
+		Params: []Param{idParam, titleParam, req("over", "var", "Over"), p("out", "var", "Output", ""), p("keys", "string", "Identity fields (comma-separated)", ""), p("text", "string", "Text field", ""),
+			p("vector", "string", "Embedding field", ""), p("threshold", "number", "Cosine at least", 0.9), p("prior", "var", "Prior rows", "")}},
 	{Name: "save", Label: "Save", Capability: "core.packs.write@1", Tone: "success", Detail: "Writes a file into the pack.",
 		Params: []Param{idParam, titleParam, req("path", "template", "Path"), req("text", "var", "Text")}},
 	{Name: "export", Label: "Export", Capability: "core.packs.write@1", Tone: "success", Detail: "Writes a list of items into the pack as one data file: JSON, JSON Lines, CSV, XML or YAML. Fields leaves out all but the comma-separated fields named; fields starting with _ are always left out.",
@@ -153,6 +159,11 @@ func (s *Step) Output() string {
 			return o
 		}
 		return s.String("input")
+	case Dedup:
+		if o := s.String("out"); o != "" {
+			return o
+		}
+		return s.String("over")
 	case "agent", "ask", "decide", "embed", "group", "code", "workflow", Call:
 		return s.String("out")
 	}

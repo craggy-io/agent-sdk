@@ -3,6 +3,7 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -320,6 +321,42 @@ func ReadDatasetFiles(files map[string]string) ([]DatasetCollection, error) {
 		for i := range out {
 			out[i].TypeTitle = title
 		}
+	}
+	return out, nil
+}
+
+// DatasetRowsFile is a collection's rows file in a pack: datasets/<collection>.jsonl.
+func DatasetRowsFile(collection string) string { return DatasetDir + collection + ".jsonl" }
+
+// ReadDatasetRows reads a dataset rows file (JSON Lines, one object a
+// line, blank lines skipped) through r, one row at a time, refusing a file
+// over limit bytes: how a host reads a previous pack's collection without
+// holding the file beside its rows. Numbers keep their text
+// (json.Number), so a large int stays exact.
+func ReadDatasetRows(r io.Reader, limit int64) ([]map[string]any, error) {
+	lr := &io.LimitedReader{R: r, N: limit + 1}
+	dec := json.NewDecoder(lr)
+	dec.UseNumber()
+	var out []map[string]any
+	for {
+		var row map[string]any
+		err := dec.Decode(&row)
+		if err == io.EOF {
+			break
+		}
+		if lr.N <= 0 {
+			return nil, fmt.Errorf("the rows file is over %d bytes", limit)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("row %d: %w", len(out)+1, err)
+		}
+		if row == nil {
+			return nil, fmt.Errorf("row %d isn't an object", len(out)+1)
+		}
+		out = append(out, row)
+	}
+	if lr.N <= 0 {
+		return nil, fmt.Errorf("the rows file is over %d bytes", limit)
 	}
 	return out, nil
 }

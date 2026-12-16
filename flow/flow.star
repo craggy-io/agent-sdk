@@ -15,7 +15,8 @@ same name once the loop ends.
 The named steps call harness capabilities (core.models.complete@1, core.models.decide@1,
 core.models.embed@1, core.workflows.run@1, core.packs.write@1), so a flow
 that runs in Craggy Studio runs in the harness unchanged; flow.call calls any
-other capability the host serves. Progress goes out as print() lines starting
+other capability the host serves. flow.dedup runs on the host's dedup built-in
+(agent-sdk flow.Builtins). Progress goes out as print() lines starting
 "flow:", which the host reads to show each step.
 """
 
@@ -72,6 +73,9 @@ def _export(id, over, path, format = "json", fields = "", title = ""):
 
 def _dataset(id, over, collection, key = "", type = "", type_title = "", fields = "", text = "", aliases = "", title = "", schema_file = ""):
     return _step("dataset", id, title, over = over, collection = collection, key = key, type = type, type_title = type_title, fields = fields, text = text, aliases = aliases, schema_file = schema_file)
+
+def _dedup(id, over, out = "", keys = "", text = "", vector = "", threshold = 0.9, prior = "", title = ""):
+    return _step("dedup", id, title, over = over, out = out or over, keys = keys, text = text, vector = vector, threshold = threshold, prior = prior)
 
 def _call_step(id, capability, args = None, bind = None, out = "", title = ""):
     return _step("call", id, title, capability = capability, args = args or {}, bind = bind or {}, out = out)
@@ -293,6 +297,10 @@ def _workflow_run(s, env):
     if res["status"] != "done":
         fail("step %s: the workflow stopped: %s" % (s["id"], res.get("error", res["status"])))
     return res["value"]
+
+def _dedup_run(s, env):
+    prior = _get(env, s["prior"]) if s.get("prior") else []
+    return dedup.clusters(_get(env, s["over"]), prior, keys = s.get("keys", ""), text = s.get("text", ""), vector = s.get("vector", ""), threshold = s.get("threshold", 0.9))
 
 def _call_run(s, env):
     params = dict(s["args"])
@@ -569,7 +577,7 @@ def _output(s):
     k = s["kind"]
     if k in ("keep_if", "sort"):
         return s["over"]
-    if k in ("read", "agent", "ask", "decide", "embed", "group", "code", "call", "workflow"):
+    if k in ("read", "agent", "ask", "decide", "embed", "group", "dedup", "code", "call", "workflow"):
         return s["out"]
     return ""
 
@@ -598,6 +606,8 @@ def _leaf(ctx, s, env, keys, order = 0):
         return _group_run(s, env)
     if k == "sort":
         return _sort_run(s, env)
+    if k == "dedup":
+        return _dedup_run(s, env)
     if k == "save":
         _save_run(s, env, keys)
         return None
@@ -772,6 +782,7 @@ flow = struct(
     keep_if = _keep_if,
     group = _group,
     sort = _sort,
+    dedup = _dedup,
     save = _save,
     export = _export,
     dataset = _dataset,

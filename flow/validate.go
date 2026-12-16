@@ -172,6 +172,12 @@ func (v *validator) header(file string, h Header) {
 			}
 			continue
 		}
+		if collection, ok := in.Previous(); ok {
+			if !collectionName.MatchString(collection) {
+				v.add(file, "", "input %s reads %s: a previous pack's collection is a lower-case letter, then letters, digits or _", name, in.Dataset)
+			}
+			continue
+		}
 		if v.env.Dataset != nil && !v.env.Dataset(in.Dataset) {
 			v.add(file, "", "input %s reads %s, which craggy-data doesn't have", name, in.Dataset)
 		}
@@ -452,6 +458,11 @@ func (v *validator) checkStepSpecifics(file, id string, s *Step, h Header, vars 
 			v.add(file, id, "save as dataset outside a For each: one collection for the run, over the gathered items")
 		}
 		for _, msg := range datasetProblems(s) {
+			v.add(file, id, "%s", msg)
+		}
+	}
+	if s.Kind == Dedup {
+		for _, msg := range dedupProblems(s) {
 			v.add(file, id, "%s", msg)
 		}
 	}

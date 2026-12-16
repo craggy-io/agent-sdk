@@ -23,9 +23,9 @@ func (s *service) llmCaps() []registry.Capability {
 	return []registry.Capability{
 		registry.Func("llm.sample", "Sample the model once",
 			func(ctx context.Context, in struct {
-				Profile         string `json:"profile,omitempty"`
-				Model           string `json:"model,omitempty"`
-				System          string `json:"system,omitempty"`
+				Profile         string   `json:"profile,omitempty"`
+				Model           string   `json:"model,omitempty"`
+				System          string   `json:"system,omitempty"`
 				Prompt          string   `json:"prompt"`
 				MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
 				Temperature     *float64 `json:"temperature,omitempty"`

@@ -12,8 +12,8 @@ import (
 // function per flow step kind, and flow.step, which runs one flow step in a
 // step's script. Its steps call capabilities
 // with the host's call(ref, **args) built-in and report progress with
-// print() lines that ReadEvent reads. It also needs struct and json among
-// the host's built-ins.
+// print() lines that ReadEvent reads. It also needs Builtins (struct, json,
+// base64 and dedup) among the host's built-ins.
 //
 //go:embed flow.star
 var Lib string

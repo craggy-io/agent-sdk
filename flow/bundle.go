@@ -154,6 +154,28 @@ var ValueTypes = []string{"text", "number", "bool", "lab", "artifact", "artifact
 // IsValue reports an input that is one value, not a dataset's rows.
 func (in Input) IsValue() bool { return in.Type != "" }
 
+// PreviousPrefix starts the dataset of an input that reads the flow's own
+// previous output: "previous:works" is the rows of collection works
+// (datasets/works.jsonl) in the pack of the same flow's most recent
+// successful full run, for the same owner. The host keeps that record; a
+// first run, or a pack without the collection, reads no rows, not an
+// error, and a sample reads the same previous full pack a full run would.
+// A host pins which pack it read in the run's lineage (its number and
+// digest, or "none").
+const PreviousPrefix = "previous:"
+
+// Previous is the collection a previous-pack input reads, and whether the
+// input is one.
+func (in Input) Previous() (string, bool) {
+	if in.IsValue() {
+		return "", false
+	}
+	return strings.CutPrefix(in.Dataset, PreviousPrefix)
+}
+
+// PreviousNone is a previous-pack pin's digest when there was no pack to read.
+const PreviousNone = "none"
+
 // Header summarizes a flow's title, description, inputs, and required capabilities.
 type Header struct {
 	Title       string           `json:"title"`
