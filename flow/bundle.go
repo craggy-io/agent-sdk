@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // FileName is the name a host runs Program as.
@@ -145,6 +146,54 @@ type Input struct {
 	Recipe  string         `json:"recipe,omitempty"`
 	Params  map[string]any `json:"params,omitempty"`
 	Limit   int64          `json:"limit,omitempty"`
+	// Since binds one of the where's parameters to when the flow's last
+	// full run started, so a flow run again and again reads only what
+	// craggy-data first saw since (see Since).
+	Since *Since `json:"since,omitempty"`
+}
+
+// Since names a where parameter (@<param>) the host binds, at each run, to
+// when the same flow's most recent successful full run (the run whose
+// pack a previous:<collection> input reads) started, as UTC RFC 3339 to
+// the second ("2026-12-16T08:37:53Z", the form craggy-data's _first_seen
+// takes, so the two compare as text). With no such run it is Days days
+// before now (30 when Days is 0). So `_first_seen > @since` reads only
+// rows craggy-data first saw since the last full run began: a sample and a
+// full run bind the same value, and a run that fails moves nothing on.
+type Since struct {
+	Param string `json:"param"`
+	Days  int    `json:"days,omitempty"`
+}
+
+// DefaultSinceDays is how far back Since reaches when there is no
+// earlier full run.
+const DefaultSinceDays = 30
+
+// SinceLayout is the form a Since parameter's value takes.
+const SinceLayout = "2006-01-02T15:04:05Z"
+
+// BindSince is the input's parameters with its Since parameter bound:
+// to last (the previous full run's start) when it is set, else to Days
+// days before now. An input without Since gets its Params back as they
+// are; the map returned is a copy either way.
+func (in Input) BindSince(last, now time.Time) map[string]any {
+	out := make(map[string]any, len(in.Params)+1)
+	for k, v := range in.Params {
+		out[k] = v
+	}
+	if in.Since == nil || in.Since.Param == "" {
+		return out
+	}
+	at := last
+	if at.IsZero() {
+		days := in.Since.Days
+		if days <= 0 {
+			days = DefaultSinceDays
+		}
+		at = now.AddDate(0, 0, -days)
+	}
+	out[in.Since.Param] = at.UTC().Format(SinceLayout)
+	return out
 }
 
 // ValueTypes are the types of a value input: what the run is given, and the

@@ -99,6 +99,29 @@ A host runs flow scripts with `flow.Builtins()` (`struct`, `json`,
 `base64`, and `dedup`, the Go module `flow.dedup` runs on) plus its own
 `call`. Lib needs every one of them.
 
+## Reading only what is new: `since`
+
+An input may name one of its where's parameters as `since`: the host binds
+it, at each run, to when the same flow's most recent successful full run
+started (the run whose pack a `previous:` input reads), as UTC RFC 3339 to
+the second, the form craggy-data's `_first_seen` takes:
+
+```yaml
+meta:
+  inputs:
+    papers:
+      dataset: arxiv/papers
+      key: id
+      where: "_first_seen > @since AND primary_subject = 'cs.LG'"
+      since: {param: since, days: 30}
+```
+
+With no such run it is `days` days before now (30 when absent). So a flow
+run on a schedule reads, and pays for, only the rows craggy-data first saw
+since the last full run began; a sample binds the same value as a full run
+would, and a failed run moves nothing on. `Input.BindSince(last, now)`
+gives the parameters to send, for hosts; `Input.Check` refuses a bad name.
+
 ## Inputs from the previous pack
 
 An input whose dataset is `previous:<collection>` reads the rows of

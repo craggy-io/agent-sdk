@@ -142,6 +142,17 @@ func (in Input) Check() error {
 	if strings.Contains(in.Where, ";") {
 		return fmt.Errorf("a filter is one expression")
 	}
+	if in.Since != nil {
+		if !ident(in.Since.Param) || strings.Contains(in.Since.Param, "-") {
+			return fmt.Errorf("since: bad parameter name %q", in.Since.Param)
+		}
+		if in.Since.Days < 0 {
+			return fmt.Errorf("since: days can't be negative")
+		}
+		if _, ok := in.Previous(); ok {
+			return fmt.Errorf("since: a previous pack's rows take no filter")
+		}
+	}
 	return nil
 }
 
