@@ -56,9 +56,27 @@ type Model struct {
 	PriceUnit string `json:"price_unit,omitempty"`
 	// Fallback is the model asked in its place, and priced as itself, only
 	// when this one is unavailable (model.Unavailable: down, no endpoints,
-	// a 5xx), never on a bad request or a refusal. Only a slot's model has
-	// one; embed never does, since its vectors would not compare.
-	Fallback *Model `json:"fallback,omitempty"`
+	// a 5xx), never on a bad request or a refusal. Only a token-priced
+	// slot's model has one; embed never does, since its vectors would not
+	// compare.
+	Fallback *Fallback `json:"fallback,omitempty"`
+}
+
+// Fallback is the model a slot's model falls back to: priced per token, with
+// no fallback of its own. It is its own type, not a Model, so a sheet's
+// schema is not recursive.
+type Fallback struct {
+	ID         string  `json:"id"`
+	Title      string  `json:"title"`
+	InUSDPerM  float64 `json:"in_usd_per_m"`
+	OutUSDPerM float64 `json:"out_usd_per_m"`
+	Context    int     `json:"context,omitempty"`
+	MaxOutput  int     `json:"max_output,omitempty"`
+}
+
+// Model is the fallback as a Model, to price or describe it as one.
+func (f Fallback) Model() Model {
+	return Model{ID: f.ID, Title: f.Title, InUSDPerM: f.InUSDPerM, OutUSDPerM: f.OutUSDPerM, Context: f.Context, MaxOutput: f.MaxOutput}
 }
 
 // Models are the model and, when it has one, its fallback, in that order.
@@ -66,7 +84,9 @@ func (m Model) Models() []Model {
 	if m.Fallback == nil {
 		return []Model{m}
 	}
-	return []Model{m, *m.Fallback}
+	own := m
+	own.Fallback = nil
+	return []Model{own, m.Fallback.Model()}
 }
 
 // FallbackIDs are the provider IDs to put in a request's Fallbacks: the
@@ -158,7 +178,7 @@ func (s Sheet) Priced(id string) (Model, bool) {
 	}
 	m := s.Tier(slot)
 	if m.ID != id {
-		m = *m.Fallback
+		m = m.Fallback.Model()
 	}
 	return m, true
 }
@@ -250,10 +270,8 @@ func (s Sheet) Check() error {
 			add("%s's fallback is %s itself", name, m.ID)
 		case fb.InUSDPerM < 0 || fb.OutUSDPerM < 0 || fb.InUSDPerM == 0 && fb.OutUSDPerM == 0:
 			add("%s's fallback %s needs its prices", name, fb.ID)
-		case fb.PriceUnit != m.PriceUnit:
-			add("%s's fallback %s is priced per %q, not per %q like %s", name, fb.ID, fb.PriceUnit, m.PriceUnit, m.ID)
-		case fb.Fallback != nil || fb.Pinned:
-			add("%s's fallback %s can't be pinned or have a fallback of its own", name, fb.ID)
+		case m.PriceUnit != "":
+			add("%s is priced per %s, and a fallback is priced per token", name, m.PriceUnit)
 		}
 	}
 	for _, key := range sortedKeys(s.Costs) {

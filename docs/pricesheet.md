@@ -28,7 +28,7 @@ provider = model.WithFallback(provider) // so a fallback is asked only when the 
 priced, _ := sheet.Priced(cmp.Or(res.Fallback, m.ID)) // price a call at the model that answered
 ```
 
-- **Fallbacks.** A slot's model may carry a `fallback`: another model, with
+- **Fallbacks.** A slot's model may carry a `fallback` (`Fallback`): another model, with
   its own prices and limits, that the operator chose to stand in while the
   model is unavailable. "Unavailable" is `model.Unavailable`: OpenRouter's
   404 for a model or provider that is down or has no endpoints, or any 5xx;
@@ -41,8 +41,9 @@ priced, _ := sheet.Priced(cmp.Or(res.Fallback, m.ID)) // price a call at the mod
   fallback and caps its output at the lower of the two models'.
   `SlotOf` and `Priced` find a model by its own ID or its fallback's. `embed`
   never has a fallback: vectors from another model can't be compared.
-  `Check` refuses a fallback that is the model itself, unpriced, priced in
-  another unit, pinned, or has a fallback of its own.
+  `Check` refuses a fallback that is the model itself, unpriced, or on a
+  slot not priced per token. `Fallback` is its own type (priced per token,
+  no fallback of its own), so a sheet's JSON schema is not recursive.
 - **Two formats.** `craggy.prices@2` (`Format`, at `URL`) carries
   fallbacks. Readers built before it refuse any field they don't know, so
   every publish also writes `Legacy()`, the same sheet as

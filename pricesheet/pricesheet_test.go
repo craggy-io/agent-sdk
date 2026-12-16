@@ -14,6 +14,7 @@ import (
 
 	"github.com/craggy-io/agent-sdk/config"
 	"github.com/craggy-io/foundation-kit/eventlog"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 func testKey(t *testing.T, id string) (eventlog.Signer, eventlog.Key) {
@@ -226,29 +227,24 @@ func TestCheckFallbacks(t *testing.T) {
 		edit func(*Sheet)
 		want string
 	}{
-		{"itself", func(s *Sheet) { m := s.Models[Low]; fb := m; fb.Fallback = nil; m.Fallback = &fb; s.Models[Low] = m }, "low's fallback is"},
-		{"unpriced", func(s *Sheet) { m := s.Models[Low]; m.Fallback = &Model{ID: "x/free"}; s.Models[Low] = m }, "needs its prices"},
+		{"itself", func(s *Sheet) { m := s.Models[Low]; m.Fallback = &Fallback{ID: m.ID, InUSDPerM: 1}; s.Models[Low] = m }, "low's fallback is"},
+		{"unpriced", func(s *Sheet) { m := s.Models[Low]; m.Fallback = &Fallback{ID: "x/free"}; s.Models[Low] = m }, "needs its prices"},
 		{"negative", func(s *Sheet) {
 			m := s.Models[Med]
-			m.Fallback = &Model{ID: "x/y", InUSDPerM: -1, OutUSDPerM: 1}
+			m.Fallback = &Fallback{ID: "x/y", InUSDPerM: -1, OutUSDPerM: 1}
 			s.Models[Med] = m
 		}, "needs its prices"},
-		{"no id", func(s *Sheet) { m := s.Models[Med]; m.Fallback = &Model{InUSDPerM: 1}; s.Models[Med] = m }, "fallback has no model id"},
+		{"no id", func(s *Sheet) { m := s.Models[Med]; m.Fallback = &Fallback{InUSDPerM: 1}; s.Models[Med] = m }, "fallback has no model id"},
 		{"embed", func(s *Sheet) {
 			m := s.Models[Embed]
-			m.Fallback = &Model{ID: "x/emb", InUSDPerM: 1}
+			m.Fallback = &Fallback{ID: "x/emb", InUSDPerM: 1}
 			s.Models[Embed] = m
 		}, "embed can't have a fallback"},
-		{"nested", func(s *Sheet) {
-			m := s.Models[High]
-			m.Fallback = &Model{ID: "x/y", InUSDPerM: 1, Fallback: &Model{ID: "x/z", InUSDPerM: 1}}
-			s.Models[High] = m
-		}, "can't be pinned or have a fallback"},
-		{"unit", func(s *Sheet) {
-			m := s.Models[High]
-			m.Fallback = &Model{ID: "x/y", InUSDPerM: 1, PriceUnit: "characters"}
-			s.Models[High] = m
-		}, "is priced per"},
+		{"speech", func(s *Sheet) {
+			m := s.Models[Audio]
+			m.Fallback = &Fallback{ID: "x/y", InUSDPerM: 1}
+			s.Models[Audio] = m
+		}, "a fallback is priced per token"},
 		{"v1", func(s *Sheet) { s.Format = FormatV1 }, "can't carry"},
 	} {
 		s := sheetV(1)
@@ -265,7 +261,7 @@ func TestSlotOfAndPricedByEitherID(t *testing.T) {
 	s.Models = maps.Clone(s.Models)
 	m := s.Models[High]
 	m.ID, m.InUSDPerM = "anthropic/claude-opus-5.5", 4
-	m.Fallback = &Model{ID: "openai/gpt-6.2-astra", InUSDPerM: 3, OutUSDPerM: 15}
+	m.Fallback = &Fallback{ID: "openai/gpt-6.2-astra", InUSDPerM: 3, OutUSDPerM: 15}
 	s.Models[High] = m
 	if slot, ok := s.SlotOf("openai/gpt-6.2-astra"); !ok || slot != High {
 		t.Fatalf("SlotOf(fallback) = %q %v", slot, ok)
@@ -312,5 +308,13 @@ func TestLegacyIsReadByV1Readers(t *testing.T) {
 	got, err = Verify(data, []eventlog.Key{key})
 	if err != nil || got.Tier(Low).Fallback == nil || got.Tier(Low).Fallback.ID != s.Tier(Low).Fallback.ID {
 		t.Fatalf("v2 file: %+v %v", got.Tier(Low), err)
+	}
+}
+
+// Hosts serve a sheet in capability outputs, whose schemas are derived from
+// its Go types: a fallback must not make the type recursive.
+func TestSheetSchemaDerives(t *testing.T) {
+	if _, err := jsonschema.For[Sheet](nil); err != nil {
+		t.Fatal(err)
 	}
 }
