@@ -4,7 +4,7 @@ The Craggy price sheet: which model sits behind each tier, and what models
 and cloud resources cost. Services ask for a tier, never a model ID; the
 operator picks the model behind each tier in craggy-manager, and a job
 publishes the choice with current prices as one signed file at
-`https://prices.craggy.io/v1/sheet.json` (craggy-manager
+`https://prices.craggy.io/v2/sheet.json` (craggy-manager
 `docs/model-tiers.md` has the whole design).
 
 | Slot | Meaning |
@@ -22,8 +22,32 @@ m := sheet.Tier(pricesheet.Low)     // m.ID, m.InUSDPerM, m.OutUSDPerM, m.MaxOut
 cpu, _ := sheet.Cost("gcp.run.vcpu_second")
 
 cfg := config.Defaults()
-sheet.Profiles(&cfg)                // fast = low, default = med, deep = high
+sheet.Profiles(&cfg)                // fast = low, default = med, deep = high, each with its fallback
+provider = model.WithFallback(provider) // so a fallback is asked only when the model is unavailable
+
+priced, _ := sheet.Priced(cmp.Or(res.Fallback, m.ID)) // price a call at the model that answered
 ```
+
+- **Fallbacks.** A slot's model may carry a `fallback`: another model, with
+  its own prices and limits, that the operator chose to stand in while the
+  model is unavailable. "Unavailable" is `model.Unavailable`: OpenRouter's
+  404 for a model or provider that is down or has no endpoints, or any 5xx;
+  never a bad request, a refusal, a rate limit or an over-long prompt.
+  `model.WithFallback(p)` asks a request's `Fallbacks` one at a time on
+  exactly those errors (and only before anything streamed), each alone, so
+  OpenRouter's own `models` fallback, which also falls back on a moderation
+  refusal, is not used; `Response.Fallback` names the fallback that
+  answered. `Profiles` sets each profile's `Fallbacks` to its tier's
+  fallback and caps its output at the lower of the two models'.
+  `SlotOf` and `Priced` find a model by its own ID or its fallback's. `embed`
+  never has a fallback: vectors from another model can't be compared.
+  `Check` refuses a fallback that is the model itself, unpriced, priced in
+  another unit, pinned, or has a fallback of its own.
+- **Two formats.** `craggy.prices@2` (`Format`, at `URL`) carries
+  fallbacks. Readers built before it refuse any field they don't know, so
+  every publish also writes `Legacy()`, the same sheet as
+  `craggy.prices@1` without fallbacks, at `URLV1`, with the same version.
+  `Verify` reads both.
 
 - **Always a sheet.** Before the first fetch, and whenever nothing better is
   held, a Reader holds `Builtin()`, compiled into this module (version 0). A

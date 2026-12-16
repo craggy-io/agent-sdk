@@ -12,3 +12,10 @@ it returns; providers must not hand back partial tool calls as final.
 Usage carries token counts and `CostUSD` (0 when a provider does not
 price). `CallerInfo` mirrors the registry `Caller` without importing
 it; `host` converts at the registry boundary.
+
+`Unavailable(err)` says a Sample error means the model can't be had now
+(a 404 for a model or provider that is down or has no endpoints, or any
+5xx), not that the request was wrong or refused. `WithFallback(p)` asks a
+request's `Fallbacks` in turn on exactly those errors, each alone and
+only before anything streamed, and names the one that answered in
+`Response.Fallback`; the price sheet's tier fallbacks are meant for it.

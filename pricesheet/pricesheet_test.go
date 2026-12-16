@@ -3,6 +3,7 @@ package pricesheet
 import (
 	"bytes"
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -122,8 +123,12 @@ func TestProfiles(t *testing.T) {
 	if c.Profiles["deep"].Model != "anthropic/claude-opus-5.5" || c.Profiles["deep"].MaxOutputTokens > 8000 {
 		t.Fatalf("deep = %+v", c.Profiles["deep"])
 	}
-	if c.Profiles["default"].Model != s.Tier(Med).ID || c.Profiles["default"].Fallbacks != nil {
-		t.Fatalf("default = %+v", c.Profiles["default"])
+	if c.Profiles["deep"].Fallbacks != nil {
+		t.Fatalf("deep has no fallback on this sheet, but got %v", c.Profiles["deep"].Fallbacks)
+	}
+	med := s.Tier(Med)
+	if d := c.Profiles["default"]; d.Model != med.ID || len(d.Fallbacks) != 1 || d.Fallbacks[0] != med.Fallback.ID {
+		t.Fatalf("default = %+v", d)
 	}
 	if c.Profiles["fast"].Model != s.Tier(Low).ID {
 		t.Fatalf("fast = %+v", c.Profiles["fast"])
@@ -199,5 +204,113 @@ func TestReader(t *testing.T) {
 	r2 := &Reader{URL: srv.srv.URL, Roots: []eventlog.Key{key}, CacheFile: cache, Now: func() time.Time { return now }}
 	if s := r2.Current(ctx); s.Version != 5 || r2.Status().Source != "cache" {
 		t.Fatalf("got v%d %+v", s.Version, r2.Status())
+	}
+}
+
+func TestBuiltinFallbacks(t *testing.T) {
+	s := Builtin()
+	for _, slot := range []string{Low, Med, High, Decision} {
+		m := s.Tier(slot)
+		if m.Fallback == nil || m.Fallback.ID == m.ID || m.Fallback.InUSDPerM > m.InUSDPerM || m.Fallback.OutUSDPerM > m.OutUSDPerM {
+			t.Errorf("%s: fallback %+v of %s should be another model at no higher a price", slot, m.Fallback, m.ID)
+		}
+	}
+	if s.Tier(Embed).Fallback != nil {
+		t.Error("embed has a fallback")
+	}
+}
+
+func TestCheckFallbacks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(*Sheet)
+		want string
+	}{
+		{"itself", func(s *Sheet) { m := s.Models[Low]; fb := m; fb.Fallback = nil; m.Fallback = &fb; s.Models[Low] = m }, "low's fallback is"},
+		{"unpriced", func(s *Sheet) { m := s.Models[Low]; m.Fallback = &Model{ID: "x/free"}; s.Models[Low] = m }, "needs its prices"},
+		{"negative", func(s *Sheet) {
+			m := s.Models[Med]
+			m.Fallback = &Model{ID: "x/y", InUSDPerM: -1, OutUSDPerM: 1}
+			s.Models[Med] = m
+		}, "needs its prices"},
+		{"no id", func(s *Sheet) { m := s.Models[Med]; m.Fallback = &Model{InUSDPerM: 1}; s.Models[Med] = m }, "fallback has no model id"},
+		{"embed", func(s *Sheet) {
+			m := s.Models[Embed]
+			m.Fallback = &Model{ID: "x/emb", InUSDPerM: 1}
+			s.Models[Embed] = m
+		}, "embed can't have a fallback"},
+		{"nested", func(s *Sheet) {
+			m := s.Models[High]
+			m.Fallback = &Model{ID: "x/y", InUSDPerM: 1, Fallback: &Model{ID: "x/z", InUSDPerM: 1}}
+			s.Models[High] = m
+		}, "can't be pinned or have a fallback"},
+		{"unit", func(s *Sheet) {
+			m := s.Models[High]
+			m.Fallback = &Model{ID: "x/y", InUSDPerM: 1, PriceUnit: "characters"}
+			s.Models[High] = m
+		}, "is priced per"},
+		{"v1", func(s *Sheet) { s.Format = FormatV1 }, "can't carry"},
+	} {
+		s := sheetV(1)
+		s.Models = maps.Clone(s.Models)
+		c.edit(&s)
+		if err := s.Check(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: Check() = %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestSlotOfAndPricedByEitherID(t *testing.T) {
+	s := sheetV(1)
+	s.Models = maps.Clone(s.Models)
+	m := s.Models[High]
+	m.ID, m.InUSDPerM = "anthropic/claude-opus-5.5", 4
+	m.Fallback = &Model{ID: "openai/gpt-6.2-astra", InUSDPerM: 3, OutUSDPerM: 15}
+	s.Models[High] = m
+	if slot, ok := s.SlotOf("openai/gpt-6.2-astra"); !ok || slot != High {
+		t.Fatalf("SlotOf(fallback) = %q %v", slot, ok)
+	}
+	if got, ok := s.Priced("openai/gpt-6.2-astra"); !ok || got.InUSDPerM != 3 || got.Fallback != nil {
+		t.Fatalf("Priced(fallback) = %+v %v", got, ok)
+	}
+	if got, ok := s.Priced("anthropic/claude-opus-5.5"); !ok || got.InUSDPerM != 4 {
+		t.Fatalf("Priced(main) = %+v %v", got, ok)
+	}
+	// A model that is one slot's own and another's fallback is priced as the
+	// slot's own.
+	if slot, _ := s.SlotOf(s.Tier(Low).ID); slot != Low {
+		t.Fatalf("SlotOf(low's model) = %q", slot)
+	}
+	if _, ok := s.Priced("nobody/none"); ok {
+		t.Fatal("priced an unknown model")
+	}
+}
+
+func TestLegacyIsReadByV1Readers(t *testing.T) {
+	signer, key := testKey(t, "k1")
+	s := sheetV(7)
+	legacy := s.Legacy()
+	if legacy.Format != FormatV1 || legacy.Tier(Med).Fallback != nil || s.Tier(Med).Fallback == nil {
+		t.Fatalf("Legacy changed the sheet or kept a fallback: %+v", legacy.Tier(Med))
+	}
+	data, err := Sign(t.Context(), signer, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("fallback")) {
+		t.Fatal("a v1 file names a fallback, which readers before v2 refuse")
+	}
+	got, err := Verify(data, []eventlog.Key{key})
+	if err != nil || got.Version != 7 || got.Format != FormatV1 {
+		t.Fatalf("v1 file: %+v %v", got, err)
+	}
+	// The v2 file round-trips its fallbacks.
+	data, err = Sign(t.Context(), signer, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = Verify(data, []eventlog.Key{key})
+	if err != nil || got.Tier(Low).Fallback == nil || got.Tier(Low).Fallback.ID != s.Tier(Low).Fallback.ID {
+		t.Fatalf("v2 file: %+v %v", got.Tier(Low), err)
 	}
 }

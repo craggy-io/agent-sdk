@@ -10,11 +10,19 @@ import (
 	"github.com/craggy-io/agent-sdk/config"
 )
 
-// Format names this version of the sheet.
-const Format = "craggy.prices@1"
+// Format names this version of the sheet: models may carry a Fallback.
+const Format = "craggy.prices@2"
+
+// FormatV1 is the first version, without fallbacks. It is still read, and
+// still published at URLV1 for readers built before Format (they refuse any
+// field they don't know).
+const FormatV1 = "craggy.prices@1"
 
 // URL is where the sheet is published.
-const URL = "https://prices.craggy.io/v1/sheet.json"
+const URL = "https://prices.craggy.io/v2/sheet.json"
+
+// URLV1 is where the same sheet is published as FormatV1 (Legacy).
+const URLV1 = "https://prices.craggy.io/v1/sheet.json"
 
 // The slots a sheet names a model for. Low, Med and High are general tiers;
 // Decision and Audio are purpose-specific defaults. Embed is pinned because
@@ -46,6 +54,28 @@ type Model struct {
 	Pinned    bool `json:"pinned,omitempty"`
 	// Empty means tokens; speech models may bill characters or seconds.
 	PriceUnit string `json:"price_unit,omitempty"`
+	// Fallback is the model asked in its place, and priced as itself, only
+	// when this one is unavailable (model.Unavailable: down, no endpoints,
+	// a 5xx), never on a bad request or a refusal. Only a slot's model has
+	// one; embed never does, since its vectors would not compare.
+	Fallback *Model `json:"fallback,omitempty"`
+}
+
+// Models are the model and, when it has one, its fallback, in that order.
+func (m Model) Models() []Model {
+	if m.Fallback == nil {
+		return []Model{m}
+	}
+	return []Model{m, *m.Fallback}
+}
+
+// FallbackIDs are the provider IDs to put in a request's Fallbacks: the
+// fallback's, or none.
+func (m Model) FallbackIDs() []string {
+	if m.Fallback == nil {
+		return nil
+	}
+	return []string{m.Fallback.ID}
 }
 
 // InUSDPerToken is the input price of one token.
@@ -101,20 +131,44 @@ func (s Sheet) Cost(key string) (Cost, bool) {
 	return c, ok
 }
 
-// SlotOf returns the slot whose model has this provider ID, preferring the
-// cheapest tier when several share it.
+// SlotOf returns the slot whose model, or whose fallback, has this provider
+// ID, preferring a slot's own model, then the cheapest tier, when several
+// share it.
 func (s Sheet) SlotOf(id string) (string, bool) {
 	for _, slot := range slots {
 		if s.Models[slot].ID == id {
 			return slot, true
 		}
 	}
+	for _, slot := range slots {
+		if fb := s.Models[slot].Fallback; fb != nil && fb.ID == id {
+			return slot, true
+		}
+	}
 	return "", false
 }
 
+// Priced returns the model with this provider ID and its prices: a slot's
+// model or a slot's fallback, in SlotOf's order. Price a call at the model
+// that answered it.
+func (s Sheet) Priced(id string) (Model, bool) {
+	slot, ok := s.SlotOf(id)
+	if !ok {
+		return Model{}, false
+	}
+	m := s.Tier(slot)
+	if m.ID != id {
+		m = *m.Fallback
+	}
+	return m, true
+}
+
 // Profiles points agent-sdk's profiles at the tiers: fast is Low, default is
-// Med, deep is High. Fallbacks are cleared, since the operator chose the
-// model; everything else in the profile is kept.
+// Med, deep is High, each with the tier's fallback as its only Fallbacks (or
+// none), since the operator chose both. Ask with a provider wrapped in
+// model.WithFallback, so the fallback is used only when the model is
+// unavailable. The output cap is the lower of the two models'; everything
+// else in the profile is kept.
 func (s Sheet) Profiles(c *config.SessionConfig) {
 	if c.Profiles == nil {
 		c.Profiles = map[string]config.Profile{}
@@ -122,19 +176,34 @@ func (s Sheet) Profiles(c *config.SessionConfig) {
 	for name, slot := range map[string]string{"fast": Low, "default": Med, "deep": High} {
 		m := s.Models[slot]
 		p := c.Profiles[name]
-		p.Model, p.Fallbacks = m.ID, nil
-		if m.MaxOutput > 0 && (p.MaxOutputTokens == 0 || p.MaxOutputTokens > m.MaxOutput) {
-			p.MaxOutputTokens = m.MaxOutput
+		p.Model, p.Fallbacks = m.ID, m.FallbackIDs()
+		for _, mm := range m.Models() {
+			if mm.MaxOutput > 0 && (p.MaxOutputTokens == 0 || p.MaxOutputTokens > mm.MaxOutput) {
+				p.MaxOutputTokens = mm.MaxOutput
+			}
 		}
 		c.Profiles[name] = p
 	}
+}
+
+// Legacy is the sheet as FormatV1, for URLV1: the same models without their
+// fallbacks.
+func (s Sheet) Legacy() Sheet {
+	out := s
+	out.Format = FormatV1
+	out.Models = make(map[string]Model, len(s.Models))
+	for slot, m := range s.Models {
+		m.Fallback = nil
+		out.Models[slot] = m
+	}
+	return out
 }
 
 // Check reports every problem with the sheet, or nil.
 func (s Sheet) Check() error {
 	var problems []string
 	add := func(f string, a ...any) { problems = append(problems, fmt.Sprintf(f, a...)) }
-	if s.Format != Format {
+	if s.Format != Format && s.Format != FormatV1 {
 		add("format is %q, want %q", s.Format, Format)
 	}
 	if s.Version < 0 {
@@ -164,8 +233,27 @@ func (s Sheet) Check() error {
 		if !contains(slots, name) {
 			add("unknown slot %q", name)
 		}
-		if unit := s.Models[name].PriceUnit; unit != "" && unit != "characters" && unit != "seconds" && unit != "provider" {
+		m := s.Models[name]
+		if unit := m.PriceUnit; unit != "" && unit != "characters" && unit != "seconds" && unit != "provider" {
 			add("%s has unknown price unit %q", name, unit)
+		}
+		fb := m.Fallback
+		switch {
+		case fb == nil:
+		case s.Format == FormatV1:
+			add("%s has a fallback, which %s can't carry", name, FormatV1)
+		case name == Embed:
+			add("embed can't have a fallback: vectors from another model can't be compared")
+		case fb.ID == "":
+			add("%s's fallback has no model id", name)
+		case fb.ID == m.ID:
+			add("%s's fallback is %s itself", name, m.ID)
+		case fb.InUSDPerM < 0 || fb.OutUSDPerM < 0 || fb.InUSDPerM == 0 && fb.OutUSDPerM == 0:
+			add("%s's fallback %s needs its prices", name, fb.ID)
+		case fb.PriceUnit != m.PriceUnit:
+			add("%s's fallback %s is priced per %q, not per %q like %s", name, fb.ID, fb.PriceUnit, m.PriceUnit, m.ID)
+		case fb.Fallback != nil || fb.Pinned:
+			add("%s's fallback %s can't be pinned or have a fallback of its own", name, fb.ID)
 		}
 	}
 	for _, key := range sortedKeys(s.Costs) {

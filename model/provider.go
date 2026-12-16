@@ -134,6 +134,10 @@ type Response struct {
 	// explains cache misses that ServedModel cannot.
 	Provider string `json:"provider,omitempty"`
 	Usage    Usage  `json:"usage"`
+	// Fallback is the model of Request.Fallbacks that answered because the
+	// ones before it were unavailable (WithFallback); empty when
+	// Request.Model answered.
+	Fallback string `json:"fallback,omitempty"`
 }
 
 // Delta is one streaming fragment. Kind: text|reasoning|tool_args.

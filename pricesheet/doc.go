@@ -4,7 +4,11 @@
 // Services ask for a tier (Low, Med, High), Decision or Audio default, or the pinned Embed slot, never a
 // model ID. The operator picks the model behind each in craggy-manager; a job
 // publishes the choice with current prices as one signed JSON file at URL
-// (craggy-manager docs/model-tiers.md).
+// (craggy-manager docs/model-tiers.md). A slot's model may name a priced
+// Fallback, asked only when the model is unavailable (model.Unavailable,
+// through model.WithFallback); a call is priced at the model that answered
+// (Priced). The same sheet without fallbacks is published as FormatV1 at
+// URLV1 for readers built before Format.
 //
 // Invariants:
 //   - Nothing in a sheet is used unless its Ed25519 signature checks against a
@@ -20,5 +24,5 @@
 // never in the background, so a Cloud Run host refreshes during a request.
 //
 // Exported names: Sheet, Model, Cost, Low, Med, High, Decision, Audio, Embed, Tiers, Format,
-// URL, Sign, Verify, ErrUntrusted, Builtin, TrustedRoots, Reader, Status.
+// FormatV1, URL, URLV1, Sign, Verify, ErrUntrusted, Builtin, TrustedRoots, Reader, Status.
 package pricesheet
