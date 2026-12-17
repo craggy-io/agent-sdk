@@ -8,6 +8,7 @@ import (
 
 	starjson "go.starlark.net/lib/json"
 	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 
 	"github.com/craggy-io/agent-sdk/flow"
 )
@@ -295,5 +296,23 @@ func TestReadDatasetRows(t *testing.T) {
 	}
 	if rows, err := flow.ReadDatasetRows(strings.NewReader(""), 100); err != nil || len(rows) != 0 {
 		t.Errorf("empty: %v %v", rows, err)
+	}
+}
+
+// dedup.nearest answers each vector's closest against, by cosine, in Go.
+func TestDedupNearest(t *testing.T) {
+	src := `
+r1 = dedup.nearest([[1.0, 0.0], [0.0, 2.0], [0.0, 0.0]], [[0.6, 0.8], [3.0, 0.0], [-1.0, 0.0]], k = 2)
+r2 = dedup.nearest([[1.0, 0.0]], [])
+`
+	g, err := starlark.ExecFileOptions(&syntax.FileOptions{}, &starlark.Thread{}, "t.star", src, flow.Builtins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g["r1"].String(); got != "[[(1, 1.0), (0, 0.6)], [(0, 0.8), (1, 0.0)], []]" {
+		t.Errorf("nearest %s", got)
+	}
+	if got := g["r2"].String(); got != "[[]]" {
+		t.Errorf("against none %s", got)
 	}
 }

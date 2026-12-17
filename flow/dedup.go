@@ -17,7 +17,8 @@ import (
 )
 
 // Builtins are the built-ins a host gives every flow script beside its own
-// call: struct, json, base64 (Base64) and dedup (DedupModule). Lib needs them all;
+// call: struct, json, base64 (Base64) and dedup (DedupModule: clusters and
+// nearest). Lib needs them all;
 // a host adds what else it offers (call, pipeline) to a copy.
 func Builtins() sl.StringDict {
 	return sl.StringDict{
@@ -63,7 +64,97 @@ const MaxDedupPairs = 12_500_000
 //	_keys    every member's lineage keys (_keys, _key), sorted, when any
 var DedupModule = &starlarkstruct.Module{Name: "dedup", Members: sl.StringDict{
 	"clusters": sl.NewBuiltin("dedup.clusters", dedupClusters),
+	"nearest":  sl.NewBuiltin("dedup.nearest", dedupNearest),
 }}
+
+// MaxNearestProducts bounds the multiplications one dedup.nearest makes
+// (vectors × against × dimensions): 2 billion is about 1,300 vectors
+// against 1,000 of 1,536 dimensions, a few seconds.
+const MaxNearestProducts = 2_000_000_000
+
+// dedupNearest is
+//
+//	dedup.nearest(vectors, against, k = 1) -> list
+//
+// for each of vectors (each a list of numbers), the k of against it is
+// closest to by cosine, closest first, as (index in against, cosine)
+// tuples: in Go, because a cosine over embeddings in Starlark costs tens of
+// thousands of steps a pair. A zero vector, or one of no length, is close
+// to nothing; vectors of different lengths are compared over the shorter.
+func dedupNearest(_ *sl.Thread, b *sl.Builtin, args sl.Tuple, kwargs []sl.Tuple) (sl.Value, error) {
+	var vectors, against sl.Value
+	k := 1
+	if err := sl.UnpackArgs(b.Name(), args, kwargs, "vectors", &vectors, "against", &against, "k?", &k); err != nil {
+		return nil, err
+	}
+	if k < 1 {
+		return nil, fmt.Errorf("%s: k is at least 1, not %d", b.Name(), k)
+	}
+	vs, err := unitVectors(b.Name(), "vectors", vectors)
+	if err != nil {
+		return nil, err
+	}
+	as, err := unitVectors(b.Name(), "against", against)
+	if err != nil {
+		return nil, err
+	}
+	var products int64
+	for _, v := range vs {
+		for _, a := range as {
+			products += int64(min(len(v), len(a)))
+		}
+	}
+	if products > MaxNearestProducts {
+		return nil, fmt.Errorf("%s: %d vectors against %d is more than one call compares (%d products at most)", b.Name(), len(vs), len(as), MaxNearestProducts)
+	}
+	type hit struct {
+		i int
+		c float64
+	}
+	out := make([]sl.Value, len(vs))
+	for vi, v := range vs {
+		var hits []hit
+		if v != nil {
+			for ai, a := range as {
+				if a == nil {
+					continue
+				}
+				var c float64
+				for i := range min(len(v), len(a)) {
+					c += v[i] * a[i]
+				}
+				hits = append(hits, hit{ai, c})
+			}
+		}
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].c > hits[j].c })
+		row := make([]sl.Value, 0, min(k, len(hits)))
+		for _, h := range hits[:min(k, len(hits))] {
+			row = append(row, sl.Tuple{sl.MakeInt(h.i), sl.Float(h.c)})
+		}
+		out[vi] = sl.NewList(row)
+	}
+	return sl.NewList(out), nil
+}
+
+// unitVectors is a list of vectors, each scaled to length 1; nil for a
+// zero one.
+func unitVectors(fn, what string, v sl.Value) ([][]float64, error) {
+	it, ok := v.(sl.Indexable)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s is a %s, not a list of vectors", fn, what, v.Type())
+	}
+	out := make([][]float64, it.Len())
+	for i := range out {
+		row := sl.NewDict(1)
+		_ = row.SetKey(sl.String("v"), it.Index(i))
+		u, err := unitVector(row, "v")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s[%d]: %v", fn, what, i, err)
+		}
+		out[i] = u
+	}
+	return out, nil
+}
 
 func dedupClusters(_ *sl.Thread, b *sl.Builtin, args sl.Tuple, kwargs []sl.Tuple) (sl.Value, error) {
 	var rows, prior sl.Value = sl.NewList(nil), sl.NewList(nil)

@@ -99,6 +99,12 @@ A host runs flow scripts with `flow.Builtins()` (`struct`, `json`,
 `base64`, and `dedup`, the Go module `flow.dedup` runs on) plus its own
 `call`. Lib needs every one of them.
 
+`dedup.nearest(vectors, against, k = 1)` answers, for each vector, the `k`
+of `against` closest by cosine, closest first, as `(index, cosine)` tuples.
+Use it instead of a cosine written in Starlark: over embeddings of a
+thousand or more dimensions that costs tens of thousands of steps a pair,
+and a run of a few dozen items reaches the host's step limit.
+
 ## Reading only what is new: `since`
 
 An input may name one of its where's parameters as `since`: the host binds
