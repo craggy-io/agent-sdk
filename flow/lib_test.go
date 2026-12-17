@@ -32,6 +32,19 @@ func run(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]ca
 
 func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value) {
 	t.Helper()
+	calls, events, out, err := runErr(t, b, inputs, answer)
+	if err != nil {
+		if ee, ok := err.(*starlark.EvalError); ok {
+			t.Fatal(ee.Backtrace())
+		}
+		t.Fatal(err)
+	}
+	return calls, events, out
+}
+
+// runErr is runOnce, answering the error run(ctx) failed with.
+func runErr(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) ([]called, []flow.Event, starlark.Value, error) {
+	t.Helper()
 	program, err := b.Program()
 	if err != nil {
 		t.Fatal(err)
@@ -94,13 +107,7 @@ func runOnce(t *testing.T, b flow.Bundle, inputs any, answer func(called) any) (
 	}
 	ctx.SetKey(starlark.String("files"), files)
 	out, err := starlark.Call(thread, g["run"], starlark.Tuple{ctx}, nil)
-	if err != nil {
-		if ee, ok := err.(*starlark.EvalError); ok {
-			t.Fatal(ee.Backtrace())
-		}
-		t.Fatal(err)
-	}
-	return calls, events, out
+	return calls, events, out, err
 }
 
 func TestACallStepCallsAnyCapability(t *testing.T) {
@@ -303,5 +310,49 @@ func TestReadEvent(t *testing.T) {
 	}
 	if _, ok := flow.ReadEvent("hello"); ok {
 		t.Fatal("a plain print is not an event")
+	}
+}
+
+// An answer cut off at max_tokens, or one that isn't JSON, fails its step
+// saying so, rather than with the JSON decoder's offset.
+func TestAskSaysWhyItsAnswerIsNotJSON(t *testing.T) {
+	b := flow.Bundle{
+		flow.DefinitionFile: `kind: core.flow@1
+title: Extract
+ports:
+  in: [{name: post, type: json}]
+requires: [core.models.complete@1]
+body:
+  kind: graph
+  nodes:
+    extract:
+      node:
+        kind: graph.node@1
+        title: Extract
+        ports:
+          in: [{name: post, type: json}]
+        body:
+          kind: leaf
+          carrier: {kind: script, ref: steps/extract.star}
+  edges:
+    - {from: self.in.post, to: extract.in.post}
+`,
+		"steps/extract.star": `load("@craggy/flow.star", "flow")
+def run(ctx):
+    return flow.step(ctx, flow.ask(id = "extract", prompt = "prompts/extract.md", input = "post", out = "answer", schema = "schemas/extract.json", max_tokens = 300))
+`,
+		"prompts/extract.md":   "Extract.",
+		"schemas/extract.json": `{"type": "object", "properties": {"summary": {"type": "string"}}}`,
+	}
+	for _, c := range []struct{ finish, text, want string }{
+		{"length", `{"summary": "a long`, "cut off at max_tokens (300)"},
+		{"stop", `not json at all`, "the model's answer is not JSON: not json at all"},
+	} {
+		_, _, _, err := runErr(t, b, map[string]any{"post": "a post"}, func(called) any {
+			return map[string]any{"text": c.text, "finish": c.finish}
+		})
+		if err == nil || !strings.Contains(err.Error(), "step extract: ") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.finish, err)
+		}
 	}
 }

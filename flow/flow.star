@@ -184,7 +184,12 @@ def _ask_run(ctx, s, env):
     )
     if not schema:
         return res["text"]
-    return _structured(s, json.decode(_strip_fence(res["text"])))
+    if res.get("finish") == "length":
+        fail("step %s: the model's answer was cut off at max_tokens (%d) before its JSON ended: raise max_tokens, or ask for less" % (s["id"], s["max_tokens"]))
+    value = json.decode(_strip_fence(res["text"]), None)
+    if value == None:
+        fail("step %s: the model's answer is not JSON: %s" % (s["id"], res["text"][:200]))
+    return _structured(s, value)
 
 def _decide_run(s, env):
     data = _get(env, s["input"])
