@@ -152,6 +152,13 @@ the collection; validation accepts the reference without asking
 craggy-data about it. `ReadDatasetRows` reads a rows file through a
 reader, bounded, for hosts that stream it.
 
+`previous:<collection>@<n>` reads the collection from the flow's pack
+`n` instead of its latest, so a run can start again from an earlier
+pack (to redo what later runs removed, say). `Input.PreviousAt()` is that
+number, 0 when the input names none and -1 when what follows the `@`
+isn't a whole number from 1, which validation reports. A pack `n` that
+doesn't exist, or wasn't made by a successful full run, is an error.
+
 ## Deduplicate
 
 ```python

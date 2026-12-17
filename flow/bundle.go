@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -210,7 +211,8 @@ func (in Input) IsValue() bool { return in.Type != "" }
 // first run, or a pack without the collection, reads no rows, not an
 // error, and a sample reads the same previous full pack a full run would.
 // A host pins which pack it read in the run's lineage (its number and
-// digest, or "none").
+// digest, or "none"). "previous:works@5" reads pack 5 of the flow instead
+// (PreviousAt): a run that starts again from an earlier pack.
 const PreviousPrefix = "previous:"
 
 // Previous is the collection a previous-pack input reads, and whether the
@@ -219,7 +221,28 @@ func (in Input) Previous() (string, bool) {
 	if in.IsValue() {
 		return "", false
 	}
-	return strings.CutPrefix(in.Dataset, PreviousPrefix)
+	rest, ok := strings.CutPrefix(in.Dataset, PreviousPrefix)
+	collection, _, _ := strings.Cut(rest, "@")
+	return collection, ok
+}
+
+// PreviousAt is the pack a previous-pack input names after its collection
+// ("previous:works@5" is pack 5): 0 when it names none, so it reads the
+// latest, and -1 when what follows the @ isn't a pack number.
+func (in Input) PreviousAt() int {
+	rest, ok := strings.CutPrefix(in.Dataset, PreviousPrefix)
+	if !ok || in.IsValue() {
+		return 0
+	}
+	_, at, found := strings.Cut(rest, "@")
+	if !found {
+		return 0
+	}
+	n, err := strconv.Atoi(at)
+	if err != nil || n < 1 || strconv.Itoa(n) != at {
+		return -1
+	}
+	return n
 }
 
 // PreviousNone is a previous-pack pin's digest when there was no pack to read.

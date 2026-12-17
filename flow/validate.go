@@ -175,6 +175,8 @@ func (v *validator) header(file string, h Header) {
 		if collection, ok := in.Previous(); ok {
 			if !collectionName.MatchString(collection) {
 				v.add(file, "", "input %s reads %s: a previous pack's collection is a lower-case letter, then letters, digits or _", name, in.Dataset)
+			} else if in.PreviousAt() < 0 {
+				v.add(file, "", "input %s reads %s: after the @ comes a pack's number, a whole number from 1", name, in.Dataset)
 			}
 			continue
 		}

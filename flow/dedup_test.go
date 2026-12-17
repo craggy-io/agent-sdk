@@ -281,6 +281,26 @@ func TestInputPrevious(t *testing.T) {
 	if _, ok := (flow.Input{Type: "text", Dataset: "previous:x"}).Previous(); ok {
 		t.Error("a value input read as previous")
 	}
+	// An earlier pack, named after the collection.
+	if in := (flow.Input{Dataset: "previous:works@5"}); in.PreviousAt() != 5 {
+		t.Errorf("PreviousAt = %d", in.PreviousAt())
+	} else if c, ok := in.Previous(); !ok || c != "works" {
+		t.Errorf("Previous = %q %v", c, ok)
+	}
+	for ds, want := range map[string]int{"previous:works": 0, "previous:works@0": -1, "previous:works@05": -1, "previous:works@x": -1, "openalex/works@5": 0} {
+		if got := (flow.Input{Dataset: ds}).PreviousAt(); got != want {
+			t.Errorf("%s: PreviousAt = %d, want %d", ds, got, want)
+		}
+	}
+	b := worksBundle(`flow.dedup(id = "merge", over = "works", keys = "doi")`)
+	b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], `"previous:works"`, `"previous:works@3"`, 1)
+	if probs := flow.Validate(b, flow.Env{SourceOnly: true}); len(probs) != 0 {
+		t.Errorf("an earlier pack: %v", probs)
+	}
+	b[flow.DefinitionFile] = strings.Replace(b[flow.DefinitionFile], `"previous:works@3"`, `"previous:works@last"`, 1)
+	if probs := flow.Validate(b, flow.Env{SourceOnly: true}); len(probs) != 1 || !strings.Contains(probs[0].Message, "pack's number") {
+		t.Errorf("a bad pack: %v", probs)
+	}
 }
 
 func TestReadDatasetRows(t *testing.T) {
