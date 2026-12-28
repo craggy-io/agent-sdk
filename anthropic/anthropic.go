@@ -420,7 +420,16 @@ func toResponse(msg sdk.Message) model.Response {
 		Reported: []string{model.UsagePromptTokens, model.UsageCachedTokens, model.UsageCompletionTokens,
 			model.UsageReasoningTokens},
 	}
-	return model.Response{Item: it, ServedModel: msg.Model, GenerationID: msg.ID, Provider: "anthropic", Usage: usage}
+	return model.Response{Item: it, ServedModel: msg.Model, GenerationID: msg.ID, Provider: "anthropic", Usage: usage, Refusal: refusalOf(msg)}
+}
+
+// refusalOf is the category of a refusal and the API's explanation of it.
+func refusalOf(msg sdk.Message) string {
+	if msg.StopReason != sdk.StopReasonRefusal {
+		return ""
+	}
+	d := msg.StopDetails
+	return strings.Trim(string(d.Category)+": "+d.Explanation, ": ")
 }
 
 func finishOf(r sdk.StopReason, calls bool) model.Finish {

@@ -258,3 +258,26 @@ func TestSampleDropsThinkingBoundToAnotherConversation(t *testing.T) {
 		t.Error("the caller's items were changed")
 	}
 }
+
+// A refusal must keep its category: it decides whether an access programme,
+// another prompt or nothing at all would help.
+func TestRefusalKeepsItsCategory(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range []string{
+			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"why"}},"usage":{"output_tokens":2}}`,
+			`{"type":"message_stop"}`,
+		} {
+			var head struct{ Type string }
+			_ = json.Unmarshal([]byte(e), &head)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", head.Type, e)
+		}
+	}))
+	defer srv.Close()
+	resp, err := New("k", WithBaseURL(srv.URL)).Sample(context.Background(), model.Request{
+		Model: "claude-opus-5-6", Items: []model.Item{{Kind: model.KindUser, Text: "x"}}}, nil)
+	if err != nil || resp.Item.Finish != model.FinishContentFilter || resp.Refusal != "cyber: why" {
+		t.Fatalf("finish %q, refusal %q, err %v", resp.Item.Finish, resp.Refusal, err)
+	}
+}

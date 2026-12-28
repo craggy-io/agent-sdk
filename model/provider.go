@@ -138,6 +138,9 @@ type Response struct {
 	// ones before it were unavailable (WithFallback); empty when
 	// Request.Model answered.
 	Fallback string `json:"fallback,omitempty"`
+	// Refusal is why the provider refused, when Item.Finish is
+	// FinishContentFilter and it said: its category, then any explanation.
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // Delta is one streaming fragment. Kind: text|reasoning|tool_args.
