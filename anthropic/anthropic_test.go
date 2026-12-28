@@ -139,6 +139,7 @@ func TestSampleMapsRequestAndAnswer(t *testing.T) {
 func TestErrorsAreMapped(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "3")
+		w.Header().Set("request-id", "req_err")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`)
 	}))
@@ -146,7 +147,7 @@ func TestErrorsAreMapped(t *testing.T) {
 	_, err := New("k", WithBaseURL(srv.URL)).Sample(context.Background(),
 		model.Request{Model: "claude-haiku-5-5", Items: []model.Item{{Kind: model.KindUser, Text: "hi"}}}, nil)
 	var me *model.Error
-	if !errors.As(err, &me) || me.Status != 429 || !me.Retryable() || me.Code != "rate_limit_error" || me.RetryAfter == 0 {
+	if !errors.As(err, &me) || me.Status != 429 || !me.Retryable() || me.Code != "rate_limit_error" || me.RetryAfter == 0 || me.RequestID != "req_err" {
 		t.Fatalf("error %#v", err)
 	}
 }
@@ -264,6 +265,7 @@ func TestSampleDropsThinkingBoundToAnotherConversation(t *testing.T) {
 func TestRefusalKeepsItsCategory(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("request-id", "req_refused")
 		for _, e := range []string{
 			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
 			`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"why"}},"usage":{"output_tokens":2}}`,
@@ -279,5 +281,9 @@ func TestRefusalKeepsItsCategory(t *testing.T) {
 		Model: "claude-opus-5-6", Items: []model.Item{{Kind: model.KindUser, Text: "x"}}}, nil)
 	if err != nil || resp.Item.Finish != model.FinishContentFilter || resp.Refusal != "cyber: why" {
 		t.Fatalf("finish %q, refusal %q, err %v", resp.Item.Finish, resp.Refusal, err)
+	}
+	// A false-positive report to Anthropic quotes the request ID.
+	if resp.RequestID != "req_refused" {
+		t.Fatalf("request ID %q", resp.RequestID)
 	}
 }

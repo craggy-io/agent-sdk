@@ -129,6 +129,9 @@ type Response struct {
 	Item         Item   `json:"item"`
 	ServedModel  string `json:"served_model,omitempty"`
 	GenerationID string `json:"generation_id,omitempty"`
+	// RequestID is the provider's ID for the HTTP request, when it gave
+	// one. A report to the provider about this sample quotes it.
+	RequestID string `json:"request_id,omitempty"`
 	// Provider is the upstream provider a router (OpenRouter) sent the
 	// request to, when reported; prompt caching is per provider, so it
 	// explains cache misses that ServedModel cannot.
@@ -168,6 +171,9 @@ type Error struct {
 	Transient       bool          `json:"transient,omitempty"`
 	ContextExceeded bool          `json:"context_exceeded,omitempty"`
 	RetryAfter      time.Duration `json:"retry_after,omitempty"`
+	// RequestID is the provider's ID for the failed HTTP request, when it
+	// gave one.
+	RequestID string `json:"request_id,omitempty"`
 	// Usage is what the provider reported for the failed attempt, when
 	// it reported anything (an error body or stream that carried usage);
 	// nil means none was reported, which does not mean the attempt was

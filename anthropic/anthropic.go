@@ -114,7 +114,10 @@ func (c *Client) sample(ctx context.Context, req model.Request, onDelta func(mod
 	if err != nil {
 		return model.Response{}, err
 	}
-	stream := c.client.Messages.NewStreaming(ctx, params, requestOptions(req, params)...)
+	// The request-id header is what a report to Anthropic about this sample
+	// quotes; the message ID in the body is not it.
+	var httpResp *http.Response
+	stream := c.client.Messages.NewStreaming(ctx, params, append(requestOptions(req, params), option.WithResponseInto(&httpResp))...)
 	defer stream.Close()
 	msg := sdk.Message{}
 	calls := map[int64]int{} // content block index → tool call index
@@ -148,7 +151,11 @@ func (c *Client) sample(ctx context.Context, req model.Request, onDelta func(mod
 		}
 		return model.Response{}, mapError(err)
 	}
-	return toResponse(msg), nil
+	resp := toResponse(msg)
+	if httpResp != nil {
+		resp.RequestID = httpResp.Header.Get("request-id")
+	}
+	return resp, nil
 }
 
 // BuildParams renders a request as the Messages API parameters Sample
@@ -471,7 +478,11 @@ func mapError(err error) error {
 	}
 	low := strings.ToLower(e.Message)
 	e.ContextExceeded = strings.Contains(low, "prompt is too long") || strings.Contains(low, "context window")
+	e.RequestID = apiErr.RequestID
 	if apiErr.Response != nil {
+		if e.RequestID == "" {
+			e.RequestID = apiErr.Response.Header.Get("request-id")
+		}
 		if d, _ := retryafter.Delay(apiErr.Response.Header.Get("Retry-After"), time.Now()); d > 0 {
 			e.RetryAfter = d
 		}
