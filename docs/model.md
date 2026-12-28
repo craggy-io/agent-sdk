@@ -19,3 +19,13 @@ it; `host` converts at the registry boundary.
 request's `Fallbacks` in turn on exactly those errors, each alone and
 only before anything streamed, and names the one that answered in
 `Response.Fallback`; the price sheet's tier fallbacks are meant for it.
+
+## Direct OpenAI
+
+Use `openai.NewResponses(key)` for stateless streaming Responses requests.
+`openai.New(key)` continues to use Chat Completions. Both accept the same
+HTTP options. Pass assistant items back intact before the tool results.
+The Responses client retains encrypted reasoning in Reasoning.Details
+for replay and never streams reasoning text. Set Reasoning.Effort explicitly
+when needed. Seed, enabled, reasoning token limits, custom cache policies
+and router preferences are rejected. The client makes one attempt.

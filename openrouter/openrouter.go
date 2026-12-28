@@ -110,9 +110,6 @@ func BuildRequestBody(req model.Request) ([]byte, error) {
 
 // Sample streams one completion (§8). onDelta may be nil.
 func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(model.Delta)) (model.Response, error) {
-	if err := c.checkBaseURL(); err != nil {
-		return model.Response{}, err
-	}
 	body, err := BuildRequestBody(req)
 	if err != nil {
 		return model.Response{}, err
@@ -122,7 +119,20 @@ func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(mod
 			return model.Response{}, err
 		}
 	}
-	idle := req.IdleTimeout
+	return c.Stream(ctx, "/chat/completions", body, req.IdleTimeout, func(ctx context.Context, cancel context.CancelFunc, r io.Reader, idle time.Duration) (model.Response, error) {
+		return readStream(ctx, cancel, r, idle, onDelta)
+	})
+}
+
+// Stream posts one JSON request using the client's authenticated SSE transport.
+// The decoder owns the event dialect. The response body is closed on return.
+func (c *Client) Stream(ctx context.Context, path string, body []byte, idle time.Duration, decode func(context.Context, context.CancelFunc, io.Reader, time.Duration) (model.Response, error)) (model.Response, error) {
+	if err := c.checkBaseURL(); err != nil {
+		return model.Response{}, err
+	}
+	if !strings.HasPrefix(path, "/") {
+		return model.Response{}, &model.Error{Code: "invalid_request", Message: "expected absolute API path"}
+	}
 	if idle <= 0 {
 		idle = c.IdleTimeout
 	}
@@ -132,7 +142,7 @@ func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(mod
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL()+"/chat/completions", bytes.NewReader(body))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL()+path, bytes.NewReader(body))
 	if err != nil {
 		return model.Response{}, err
 	}
@@ -153,5 +163,5 @@ func (c *Client) Sample(ctx context.Context, req model.Request, onDelta func(mod
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return model.Response{}, MapHTTPError(resp.StatusCode, raw, resp.Header.Get("Retry-After"))
 	}
-	return readStream(ctx, cancel, resp.Body, idle, onDelta)
+	return decode(ctx, cancel, resp.Body, idle)
 }

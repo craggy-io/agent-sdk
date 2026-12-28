@@ -1,5 +1,6 @@
 // Package openai is the OpenAI provider: it implements model.Provider over
-// OpenAI's Chat Completions API. That API streams as OpenRouter does, so
+// OpenAI's Responses (NewResponses) and Chat Completions (New) APIs.
+// Chat Completions streams as OpenRouter does, so
 // the client is the openrouter one with each request rewritten into
 // OpenAI's dialect: no routing preferences or plugins, reasoning as
 // reasoning_effort, max_completion_tokens, usage asked for in the stream,

@@ -124,17 +124,15 @@ const (
 	maxStreamTotalBytes = 128 << 20
 )
 
-// readStream consumes the SSE body. The idle timer resets on every line
-// received, including ":" keep-alives (§5.3) — lines are read as they
-// arrive, and any line proves the peer sent bytes.
-func readStream(ctx context.Context, cancel context.CancelFunc, body io.Reader, idle time.Duration, onDelta func(model.Delta)) (model.Response, error) {
-	// One channel for lines and the terminal error so EOF can never race
-	// ahead of buffered lines.
-	type lineMsg struct {
-		line string
-		err  error
-	}
-	lines := make(chan lineMsg, 16)
+// StreamLine carries one bounded SSE line or a terminal error.
+type StreamLine struct {
+	Text string
+	Err  error
+}
+
+// StreamLines reads lines in order until cancellation or a terminal error.
+func StreamLines(ctx context.Context, body io.Reader) <-chan StreamLine {
+	lines := make(chan StreamLine, 16)
 	go func() {
 		r := bufio.NewReader(body)
 		for {
@@ -148,7 +146,7 @@ func readStream(ctx context.Context, cancel context.CancelFunc, body io.Reader, 
 				buf = append(buf, frag...)
 				if len(buf) > maxStreamLineBytes {
 					select {
-					case lines <- lineMsg{err: fmt.Errorf("SSE line over %d bytes", maxStreamLineBytes)}:
+					case lines <- StreamLine{Err: fmt.Errorf("SSE line over %d bytes", maxStreamLineBytes)}:
 					case <-ctx.Done():
 					}
 					return
@@ -159,14 +157,14 @@ func readStream(ctx context.Context, cancel context.CancelFunc, body io.Reader, 
 			}
 			if len(buf) > 0 {
 				select {
-				case lines <- lineMsg{line: string(buf)}:
+				case lines <- StreamLine{Text: string(buf)}:
 				case <-ctx.Done():
 					return
 				}
 			}
 			if err != nil {
 				select {
-				case lines <- lineMsg{err: err}:
+				case lines <- StreamLine{Err: err}:
 				case <-ctx.Done():
 				}
 				return
@@ -174,6 +172,14 @@ func readStream(ctx context.Context, cancel context.CancelFunc, body io.Reader, 
 		}
 	}()
 
+	return lines
+}
+
+// readStream consumes the SSE body. The idle timer resets on every line
+// received, including ":" keep-alives (§5.3) — lines are read as they
+// arrive, and any line proves the peer sent bytes.
+func readStream(ctx context.Context, cancel context.CancelFunc, body io.Reader, idle time.Duration, onDelta func(model.Delta)) (model.Response, error) {
+	lines := StreamLines(ctx, body)
 	var (
 		text       strings.Builder
 		reasonText strings.Builder
@@ -300,13 +306,13 @@ loop:
 				Message: fmt.Sprintf("no bytes from provider for %s", idle),
 			})
 		case msg := <-lines:
-			if msg.err != nil {
-				if msg.err != io.EOF && ctx.Err() != nil {
+			if msg.Err != nil {
+				if msg.Err != io.EOF && ctx.Err() != nil {
 					return model.Response{}, ctx.Err()
 				}
 				break loop // EOF (validators below decide if that is an error)
 			}
-			line := msg.line
+			line := msg.Text
 			streamed += len(line)
 			if streamed > maxStreamTotalBytes {
 				cancel()
