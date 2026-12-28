@@ -130,3 +130,27 @@ func TestResponsesRejectsUnsupportedAndCancels(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResponsesStreamErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, code, message string
+		transient                  bool
+	}{
+		{"nested", `{"type":"error","error":{"code":"invalid_function_parameters","message":"Invalid schema for tool","encrypted_content":"PRIVATE"}}`, "invalid_function_parameters", "Invalid schema for tool", false},
+		{"flat", `{"type":"error","code":"server_error","message":"busy"}`, "server_error", "busy", true},
+		{"empty", `{"type":"error","error":{}}`, "provider_error", "Responses provider returned an error without a message", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintln(w, `data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call"}}`)
+				fmt.Fprintln(w, "data: "+tc.event)
+			}))
+			defer srv.Close()
+			got, err := NewResponses("test", openrouter.WithBaseURL(srv.URL)).Sample(t.Context(), model.Request{}, nil)
+			var e *model.Error
+			if !errors.As(err, &e) || e.Code != tc.code || e.Message != tc.message || e.Transient != tc.transient || e.Raw != "" || e.Usage != nil || len(got.Item.Calls) != 0 {
+				t.Fatalf("response=%+v error=%+v", got, err)
+			}
+		})
+	}
+}

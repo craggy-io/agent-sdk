@@ -174,6 +174,7 @@ type outputItem struct {
 type responseEvent struct {
 	Type, Delta string
 	responseError
+	Error       *responseError
 	OutputIndex int `json:"output_index"`
 	Item        outputItem
 	Response    struct {
@@ -192,6 +193,12 @@ func (e responseEvent) finish() (model.Response, error) {
 		out.Usage = r.Usage.modelUsage()
 	}
 	fail := func(code, msg string) (model.Response, error) {
+		if code == "" {
+			code = "provider_error"
+		}
+		if msg == "" {
+			msg = "Responses provider returned an error without a message"
+		}
 		err := &model.Error{Code: code, Message: msg, ContextExceeded: code == "context_length_exceeded", Transient: code == "server_error" || code == "rate_limit_exceeded"}
 		if r.Usage != nil {
 			err.Usage = &out.Usage
@@ -202,6 +209,9 @@ func (e responseEvent) finish() (model.Response, error) {
 		return fail(r.Error.Code, r.Error.Message)
 	}
 	if e.Type == "error" {
+		if e.Error != nil {
+			return fail(e.Error.Code, e.Error.Message)
+		}
 		return fail(e.Code, e.Message)
 	}
 	if e.Type == "response.incomplete" && r.Status == "incomplete" {
