@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0
 	github.com/craggy-io/capability-services v0.3.2-0.20261226223031-1b84c6708c47
-	github.com/craggy-io/foundation-kit v0.0.0-20261224142413-3cc0e68f3e7c
+	github.com/craggy-io/foundation-kit v0.0.0-20261229114528-2e7cc728f3f1
 	github.com/craggy-io/graph-services v0.0.0-20261213123031-be625cd15052
 	github.com/craggy-io/script-services v0.1.1-0.20261226222143-5c808c0bcd1c
 	github.com/google/jsonschema-go v0.4.3

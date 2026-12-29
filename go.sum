@@ -40,8 +40,8 @@ github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJ
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/craggy-io/capability-services v0.3.2-0.20261226223031-1b84c6708c47 h1:9gKBns8xuN2FOcgU3U2CaHivAYahrJvIQx18ot6dNpY=
 github.com/craggy-io/capability-services v0.3.2-0.20261226223031-1b84c6708c47/go.mod h1:o7KF8HCc6+PtCN+0MdWDK9CBOw0n5hcFhnkLd17Y6UY=
-github.com/craggy-io/foundation-kit v0.0.0-20261224142413-3cc0e68f3e7c h1:ZKDvW+G4rBEReoH3LFNExzPd+jXe9Qa3Ya62K06zGS4=
-github.com/craggy-io/foundation-kit v0.0.0-20261224142413-3cc0e68f3e7c/go.mod h1:grT6r7EVfoxyZ6/GiQuocUvqLOCAsMSh5oOwdzwuHdg=
+github.com/craggy-io/foundation-kit v0.0.0-20261229114528-2e7cc728f3f1 h1:7oYel4jaU1BmzVduNe0TENq6oxACADEi70hcy8FXU28=
+github.com/craggy-io/foundation-kit v0.0.0-20261229114528-2e7cc728f3f1/go.mod h1:grT6r7EVfoxyZ6/GiQuocUvqLOCAsMSh5oOwdzwuHdg=
 github.com/craggy-io/graph-services v0.0.0-20261213123031-be625cd15052 h1:3UaJ7uPuNO7VbAOz8c8CfGE43UXqtSda7vt6KfbeAlI=
 github.com/craggy-io/graph-services v0.0.0-20261213123031-be625cd15052/go.mod h1:N50cwpFKF0WdQNGZ5/Cg7dVjnqG1zSxeLYjAYYxOZQY=
 github.com/craggy-io/script-services v0.1.1-0.20261226222143-5c808c0bcd1c h1:yUusZ+ny2Vuh0zVn90VUeewE5SaOkM11inOOKP68woQ=
