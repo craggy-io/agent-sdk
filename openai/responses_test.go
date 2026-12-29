@@ -15,6 +15,79 @@ import (
 	"github.com/craggy-io/agent-sdk/openrouter"
 )
 
+func TestResponsesWebSearch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b object
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			t.Error(err)
+			return
+		}
+		tools, _ := json.Marshal(b["tools"])
+		include, _ := json.Marshal(b["include"])
+		if string(tools) != `[{"filters":{"allowed_domains":["example.org"]},"type":"web_search"}]` ||
+			!strings.Contains(string(include), "web_search_call.action.sources") ||
+			b["tool_choice"] != "required" || b["max_tool_calls"] != float64(1) || b["store"] != false {
+			t.Errorf("bad web search request: %v", b)
+		}
+		fmt.Fprintln(w, `data: {"type":"response.output_item.added","item":{"type":"web_search_call","id":"ws"}}`)
+		fmt.Fprintln(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"web_search_call","id":"ws","status":"completed","action":{"type":"search","queries":["a","b"],"sources":[{"type":"url","url":"https://example.org"},{"type":"url","url":"https://example.org/about"}]}},{"type":"message","content":[{"type":"output_text","text":"α "},{"type":"output_text","text":"Result","annotations":[{"type":"url_citation","url":"https://example.org","title":"Example","start_index":0,"end_index":6}]}]}],"usage":{"input_tokens":8,"output_tokens":3}}}`)
+	}))
+	defer srv.Close()
+	p := NewResponses("test", openrouter.WithBaseURL(srv.URL))
+	req := model.Request{Model: "test", Items: []model.Item{{Kind: model.KindUser, Text: "Find Example"}}, WebSearch: &model.WebSearch{AllowedDomains: []string{"example.org"}}}
+	got, err := p.Sample(t.Context(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := model.WebCitation{URL: "https://example.org", Title: "Example", StartIndex: 2, EndIndex: 8}
+	if got.Item.Text != "α Result" || len(got.Item.Calls) != 0 || len(got.WebSources) != 2 || got.WebSources[1].URL != "https://example.org/about" ||
+		len(got.WebCitations) != 1 || got.WebCitations[0] != want || got.Usage.WebSearchCalls != 1 || got.Usage.PromptTokens != 8 || got.Usage.CompletionTokens != 3 {
+		t.Fatalf("unexpected web search response: %+v", got)
+	}
+	var total model.Usage
+	total.Add(got.Usage)
+	total.Add(got.Usage)
+	if total.WebSearchCalls != 2 || strings.Join(total.Reported, ",") != "prompt_tokens,completion_tokens,web_search_calls" {
+		t.Fatal(total)
+	}
+	if _, err := openrouter.BuildRequestBody(req); err == nil {
+		t.Fatal("chat provider dropped required web search")
+	}
+}
+
+func TestResponsesWebSearchConstraints(t *testing.T) {
+	for _, r := range []model.Request{
+		{WebSearch: &model.WebSearch{}, Tools: []model.Tool{{Name: "run"}}},
+		{WebSearch: &model.WebSearch{}, ToolChoice: "none"},
+		{WebSearch: &model.WebSearch{AllowedDomains: []string{"https://example.org"}}},
+		{WebSearch: &model.WebSearch{AllowedDomains: make([]string, 101)}},
+	} {
+		if _, err := responsesBody(r); err == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+	const call = `{"type":"web_search_call","status":"completed"}`
+	const msg = `{"type":"message","content":[{"type":"output_text","text":"answer"}]}`
+	for _, tc := range []struct {
+		search       bool
+		output, code string
+		count        int
+	}{
+		{true, msg, "missing_web_search", 0},
+		{false, call + "," + msg, "unexpected_web_search", 1},
+		{true, call + "," + call + "," + msg, "unexpected_web_search", 2},
+		{true, `{"type":"web_search_call","status":"failed"}`, "incomplete_item", 1},
+		{true, call + `,{"type":"function_call"}`, "unexpected_function", 1},
+	} {
+		line := `data: {"type":"response.completed","response":{"status":"completed","output":[` + tc.output + `],"usage":{"input_tokens":7}}}`
+		got, err := readResponses(t.Context(), strings.NewReader(line), time.Second, nil, tc.search)
+		var e *model.Error
+		if !errors.As(err, &e) || e.Code != tc.code || e.Usage == nil || e.Usage.WebSearchCalls != tc.count || e.Usage.PromptTokens != 7 || got.Item.Text != "" {
+			t.Errorf("%s: %+v %v", tc.code, got, err)
+		}
+	}
+}
+
 func TestResponsesRoundTrip(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/responses" || r.Header.Get("Authorization") != "Bearer test" {
@@ -83,7 +156,7 @@ func TestResponsesTerminalStates(t *testing.T) {
 		{"{", "bad_chunk", ""},
 	} {
 		ctx, cancel := context.WithCancel(t.Context())
-		got, err := readResponses(ctx, strings.NewReader("data: "+tc.event), time.Second, nil)
+		got, err := readResponses(ctx, strings.NewReader("data: "+tc.event), time.Second, nil, false)
 		cancel()
 		var e *model.Error
 		if len(got.Item.Calls) > 0 || got.Item.Finish != tc.finish || (tc.code == "" && err != nil) || (tc.code != "" && (!errors.As(err, &e) || e.Code != tc.code)) {

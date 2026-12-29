@@ -4,10 +4,10 @@ go 1.27.3
 
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0
-	github.com/craggy-io/capability-services v0.3.2-0.20261204095225-0f2beb688729
-	github.com/craggy-io/foundation-kit v0.0.0-20261205181341-f71a1a56060a
-	github.com/craggy-io/graph-services v0.0.0-20261210104639-33253db58c94
-	github.com/craggy-io/script-services v0.1.1-0.20261130095336-8963d3707423
+	github.com/craggy-io/capability-services v0.3.2-0.20261226223031-1b84c6708c47
+	github.com/craggy-io/foundation-kit v0.0.0-20261224142413-3cc0e68f3e7c
+	github.com/craggy-io/graph-services v0.0.0-20261213123031-be625cd15052
+	github.com/craggy-io/script-services v0.1.1-0.20261226222143-5c808c0bcd1c
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d

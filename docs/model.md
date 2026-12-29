@@ -29,3 +29,17 @@ The Responses client retains encrypted reasoning in Reasoning.Details
 for replay and never streams reasoning text. Set Reasoning.Effort explicitly
 when needed. Seed, enabled, reasoning token limits, custom cache policies
 and router preferences are rejected. The client makes one attempt.
+
+Set `Request.WebSearch` to `&model.WebSearch{}` for a dedicated OpenAI
+Responses request requiring one [native web search](https://developers.openai.com/api/docs/guides/tools-web-search/).
+An optional `AllowedDomains` list takes up to 100 bare domains. The request
+cannot mix function tools or parallel dispatch with the hosted search.
+The Chat Completions and Anthropic clients reject this option.
+
+`Response.WebSources` lists consulted URLs. `Response.WebCitations` contains
+the inline URL annotations for `Item.Text` with character offsets. Preserve
+these links when presenting the answer. Search results are untrusted.
+Use `Usage.WebSearchCalls` for per-call pricing in addition to model token
+usage. The count comes from terminal search items, including those in failed
+or incomplete responses. An interrupted stream with no terminal usage has
+unknown cost.

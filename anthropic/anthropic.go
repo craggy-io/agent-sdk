@@ -161,6 +161,9 @@ func (c *Client) sample(ctx context.Context, req model.Request, onDelta func(mod
 // BuildParams renders a request as the Messages API parameters Sample
 // sends.
 func BuildParams(req model.Request) (sdk.MessageNewParams, error) {
+	if req.WebSearch != nil {
+		return sdk.MessageNewParams{}, &model.Error{Code: "invalid_request", Message: "native web search requires the OpenAI Responses provider"}
+	}
 	id := Normalize(req.Model)
 	p := sdk.MessageNewParams{Model: sdk.Model(id), MaxTokens: int64(req.MaxOutputTokens)}
 	if p.MaxTokens <= 0 {

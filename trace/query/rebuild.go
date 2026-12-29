@@ -132,6 +132,9 @@ func RebuildRequest(ctx context.Context, s trace.Sink, stepID string) ([]byte, e
 // BuildBody renders params+items as the canonical OpenRouter body. It is
 // exported so the provider and tests share one definition of the bytes.
 func BuildBody(p trace.RequestParams, items []model.Item) ([]byte, error) {
+	if p.WebSearch != nil {
+		return nil, &model.Error{Code: "invalid_request", Message: "native web search requires the OpenAI Responses provider"}
+	}
 	body := orBody{
 		Model:             p.Model,
 		ParallelToolCalls: p.ParallelToolCalls,

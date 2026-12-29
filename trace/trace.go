@@ -129,6 +129,7 @@ type RequestParams struct {
 	Model             string              `json:"model"`
 	Fallbacks         []string            `json:"fallbacks,omitempty"`
 	Tools             []model.Tool        `json:"tools,omitempty"`
+	WebSearch         *model.WebSearch    `json:"web_search,omitempty"`
 	Reasoning         model.ReasoningCfg  `json:"reasoning"`
 	MaxOutputTokens   int                 `json:"max_output_tokens,omitempty"`
 	Temperature       *float64            `json:"temperature,omitempty"`
@@ -147,6 +148,7 @@ func ParamsOf(req model.Request) RequestParams {
 		Model:             req.Model,
 		Fallbacks:         req.Fallbacks,
 		Tools:             req.Tools,
+		WebSearch:         req.WebSearch,
 		Reasoning:         req.Reasoning,
 		MaxOutputTokens:   req.MaxOutputTokens,
 		Temperature:       req.Temperature,

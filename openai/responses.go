@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/craggy-io/agent-sdk/model"
 	"github.com/craggy-io/agent-sdk/openrouter"
@@ -29,7 +30,7 @@ func (c *Responses) Sample(ctx context.Context, r model.Request, emit func(model
 		return model.Response{}, &model.Error{Code: "invalid_request", Message: err.Error()}
 	}
 	resp, err := c.client.Stream(ctx, "/responses", body, r.IdleTimeout, func(ctx context.Context, _ context.CancelFunc, reader io.Reader, idle time.Duration) (model.Response, error) {
-		return readResponses(ctx, reader, idle, emit)
+		return readResponses(ctx, reader, idle, emit, r.WebSearch != nil)
 	})
 	if e, ok := err.(*model.Error); ok && e.Raw != "" {
 		var envelope struct{ Usage *responseUsage }
@@ -116,7 +117,27 @@ func responsesBody(r model.Request) ([]byte, error) {
 	if r.TopP != nil {
 		b["top_p"] = *r.TopP
 	}
-	if len(r.Tools) > 0 {
+	if web := r.WebSearch; web != nil {
+		if len(r.Tools) > 0 || r.ParallelToolCalls || (r.ToolChoice != "" && r.ToolChoice != "required") {
+			return nil, fmt.Errorf("web search requires a dedicated request without function tools or other tool choices")
+		}
+		tool := object{"type": "web_search"}
+		if len(web.AllowedDomains) > 100 {
+			return nil, fmt.Errorf("web search supports at most 100 allowed domains")
+		}
+		if len(web.AllowedDomains) > 0 {
+			for _, domain := range web.AllowedDomains {
+				if domain == "" || strings.ContainsAny(domain, "/?#:@ \t\r\n") {
+					return nil, fmt.Errorf("web search filters require bare domain names")
+				}
+			}
+			tool["filters"] = object{"allowed_domains": web.AllowedDomains}
+		}
+		b["tools"] = []object{tool}
+		b["tool_choice"] = "required"
+		b["max_tool_calls"] = 1
+		b["include"] = []string{"reasoning.encrypted_content", "web_search_call.action.sources"}
+	} else if len(r.Tools) > 0 {
 		tools := make([]object, 0, len(r.Tools))
 		for _, t := range r.Tools {
 			schema := t.Schema
@@ -169,7 +190,16 @@ type outputItem struct {
 	Type, Status, Name, Arguments string
 	CallID                        string `json:"call_id"`
 	Cipher                        string `json:"encrypted_content"`
-	Content                       []struct{ Type, Text, Refusal string }
+	Action                        struct {
+		Sources []model.WebSource
+	}
+	Content []struct {
+		Type, Text, Refusal string
+		Annotations         []struct {
+			Type string
+			model.WebCitation
+		}
+	}
 }
 type responseEvent struct {
 	Type, Delta string
@@ -186,11 +216,21 @@ type responseEvent struct {
 	}
 }
 
-func (e responseEvent) finish() (model.Response, error) {
+func (e responseEvent) finish(search bool) (model.Response, error) {
 	r := e.Response
 	out := model.Response{GenerationID: r.ID, ServedModel: r.Model, Provider: "openai", Item: model.Item{Kind: model.KindAssistant, ServedBy: r.Model, Finish: model.FinishStop}}
 	if r.Usage != nil {
 		out.Usage = r.Usage.modelUsage()
+	}
+	// Count terminal items once, even when the provider returns incomplete
+	// output or an error. A single tool call can contain several queries.
+	for _, it := range r.Output {
+		if it.Type == "web_search_call" {
+			out.Usage.WebSearchCalls++
+		}
+	}
+	if out.Usage.WebSearchCalls > 0 {
+		out.Usage.Reported = append(out.Usage.Reported, model.UsageWebSearchCalls)
 	}
 	fail := func(code, msg string) (model.Response, error) {
 		if code == "" {
@@ -200,7 +240,7 @@ func (e responseEvent) finish() (model.Response, error) {
 			msg = "Responses provider returned an error without a message"
 		}
 		err := &model.Error{Code: code, Message: msg, ContextExceeded: code == "context_length_exceeded", Transient: code == "server_error" || code == "rate_limit_exceeded"}
-		if r.Usage != nil {
+		if r.Usage != nil || out.Usage.WebSearchCalls > 0 {
 			err.Usage = &out.Usage
 		}
 		return model.Response{}, err
@@ -228,6 +268,9 @@ func (e responseEvent) finish() (model.Response, error) {
 	if e.Type != "response.completed" || r.Status != "completed" {
 		return fail("response_failed", "Responses sample did not complete")
 	}
+	if out.Usage.WebSearchCalls > 1 || (!search && out.Usage.WebSearchCalls != 0) {
+		return fail("unexpected_web_search", "unexpected Responses web search count")
+	}
 	var opaque []continuity
 	seen := map[string]bool{}
 	for _, it := range r.Output {
@@ -235,6 +278,15 @@ func (e responseEvent) finish() (model.Response, error) {
 			return fail("incomplete_item", "unfinished output item")
 		}
 		switch it.Type {
+		case "web_search_call":
+			if it.Status != "completed" {
+				return fail("incomplete_item", "web search did not complete")
+			}
+			for _, source := range it.Action.Sources {
+				if source.URL != "" {
+					out.WebSources = append(out.WebSources, source)
+				}
+			}
 		case "reasoning":
 			if it.Cipher != "" {
 				opaque = append(opaque, continuity{len(out.Item.Calls), it.Cipher})
@@ -243,6 +295,16 @@ func (e responseEvent) finish() (model.Response, error) {
 			for _, p := range it.Content {
 				switch p.Type {
 				case "output_text":
+					if len(p.Annotations) > 0 {
+						offset := utf8.RuneCountInString(out.Item.Text)
+						for _, a := range p.Annotations {
+							if a.Type == "url_citation" && a.URL != "" {
+								a.StartIndex += offset
+								a.EndIndex += offset
+								out.WebCitations = append(out.WebCitations, a.WebCitation)
+							}
+						}
+					}
 					out.Item.Text += p.Text
 				case "refusal":
 					out.Item.Text += p.Refusal
@@ -252,6 +314,9 @@ func (e responseEvent) finish() (model.Response, error) {
 				}
 			}
 		case "function_call":
+			if search {
+				return fail("unexpected_function", "unexpected function call in web search")
+			}
 			if it.CallID == "" || it.Name == "" || seen[it.CallID] {
 				return fail("bad_call", "missing or duplicate function call identity")
 			}
@@ -269,6 +334,9 @@ func (e responseEvent) finish() (model.Response, error) {
 		out.Item.Calls = nil
 		return out, nil
 	}
+	if search && out.Usage.WebSearchCalls == 0 {
+		return fail("missing_web_search", "Responses returned an answer without the required web search")
+	}
 	if len(out.Item.Calls) > 0 {
 		out.Item.Finish = model.FinishToolCalls
 	} else if strings.TrimSpace(out.Item.Text) == "" {
@@ -282,7 +350,7 @@ func (e responseEvent) finish() (model.Response, error) {
 }
 
 // Stream deltas for display only. Only the terminal snapshot can authorize calls.
-func readResponses(ctx context.Context, body io.Reader, idle time.Duration, emit func(model.Delta)) (model.Response, error) {
+func readResponses(ctx context.Context, body io.Reader, idle time.Duration, emit func(model.Delta), search bool) (model.Response, error) {
 	lines := openrouter.StreamLines(ctx, io.LimitReader(body, 128<<20))
 	timer := time.NewTimer(idle)
 	defer timer.Stop()
@@ -323,7 +391,7 @@ func readResponses(ctx context.Context, body io.Reader, idle time.Duration, emit
 					emit(model.Delta{Kind: "tool_args", CallIndex: i, Text: e.Delta})
 				}
 			case "response.completed", "response.incomplete", "response.failed", "response.cancelled", "error":
-				return e.finish()
+				return e.finish(search)
 			}
 		}
 	}

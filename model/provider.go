@@ -32,12 +32,33 @@ type ProviderPrefs struct {
 	Sort              string `json:"sort,omitempty" yaml:"sort,omitempty"`
 }
 
+// WebSearch requires one provider-hosted web search in this sample. It is
+// separate from function calls, which the host must authorize and execute.
+type WebSearch struct {
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+}
+
+// WebSource is a URL consulted during a provider-hosted search.
+type WebSource struct {
+	URL   string `json:"url"`
+	Title string `json:"title,omitempty"`
+}
+
+// WebCitation identifies a provider's annotated span in Item.Text.
+type WebCitation struct {
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+	StartIndex int    `json:"start_index"`
+	EndIndex   int    `json:"end_index"`
+}
+
 // Request is one sample request (§8).
 type Request struct {
 	Model             string        `json:"model"`
 	Fallbacks         []string      `json:"fallbacks,omitempty"`
 	Items             []Item        `json:"items"`
 	Tools             []Tool        `json:"tools,omitempty"`
+	WebSearch         *WebSearch    `json:"web_search,omitempty"`
 	Reasoning         ReasoningCfg  `json:"reasoning"`
 	MaxOutputTokens   int           `json:"max_output_tokens,omitempty"`
 	Temperature       *float64      `json:"temperature,omitempty"`
@@ -63,6 +84,7 @@ type Usage struct {
 	CachedTokens     int      `json:"cached_tokens,omitempty"`
 	CompletionTokens int      `json:"completion_tokens,omitempty"`
 	ReasoningTokens  int      `json:"reasoning_tokens,omitempty"`
+	WebSearchCalls   int      `json:"web_search_calls,omitempty"`
 	CostUSD          float64  `json:"cost_usd,omitempty"`
 	Reported         []string `json:"reported,omitempty"`
 }
@@ -73,12 +95,13 @@ const (
 	UsageCachedTokens     = "cached_tokens"
 	UsageCompletionTokens = "completion_tokens"
 	UsageReasoningTokens  = "reasoning_tokens"
+	UsageWebSearchCalls   = "web_search_calls"
 	UsageCostUSD          = "cost_usd"
 )
 
 // UsageFields is the canonical order of Reported entries.
 var UsageFields = []string{UsagePromptTokens, UsageCachedTokens,
-	UsageCompletionTokens, UsageReasoningTokens, UsageCostUSD}
+	UsageCompletionTokens, UsageReasoningTokens, UsageWebSearchCalls, UsageCostUSD}
 
 // Add sums o into u. Reported becomes the union of both lists in
 // UsageFields order: a summed total lists a field when at least one
@@ -90,6 +113,7 @@ func (u *Usage) Add(o Usage) {
 	u.CachedTokens += o.CachedTokens
 	u.CompletionTokens += o.CompletionTokens
 	u.ReasoningTokens += o.ReasoningTokens
+	u.WebSearchCalls += o.WebSearchCalls
 	u.CostUSD += o.CostUSD
 	u.Reported = unionFields(u.Reported, o.Reported)
 }
@@ -126,9 +150,11 @@ func unionFields(a, b []string) []string {
 
 // Response is one completed sample (§8).
 type Response struct {
-	Item         Item   `json:"item"`
-	ServedModel  string `json:"served_model,omitempty"`
-	GenerationID string `json:"generation_id,omitempty"`
+	WebSources   []WebSource   `json:"web_sources,omitempty"`
+	WebCitations []WebCitation `json:"web_citations,omitempty"`
+	Item         Item          `json:"item"`
+	ServedModel  string        `json:"served_model,omitempty"`
+	GenerationID string        `json:"generation_id,omitempty"`
 	// RequestID is the provider's ID for the HTTP request, when it gave
 	// one. A report to the provider about this sample quotes it.
 	RequestID string `json:"request_id,omitempty"`

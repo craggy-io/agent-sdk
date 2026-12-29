@@ -522,7 +522,7 @@ func agentResultJSON(r host.Result) map[string]any {
 		"usage": map[string]any{
 			"prompt_tokens": r.Usage.PromptTokens, "cached_tokens": r.Usage.CachedTokens,
 			"completion_tokens": r.Usage.CompletionTokens, "reasoning_tokens": r.Usage.ReasoningTokens,
-			"cost_usd": r.Usage.CostUSD,
+			"cost_usd": r.Usage.CostUSD, "web_search_calls": r.Usage.WebSearchCalls,
 		},
 	}
 	if len(r.Output) > 0 {
