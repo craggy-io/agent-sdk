@@ -5,7 +5,7 @@ before it is handed back. Use it where code needs a model's judgement as
 a value, not prose: a filter, a router, a grader, a form filler.
 
 ```go
-d := decide.Decider{Provider: openrouter.New(key), Model: "meta/muse-spark-1.3-contributor"}
+d := decide.Decider{Provider: openrouter.New(key), Model: "meta/muse-ember-1.1"}
 got, err := d.Decide(ctx, decide.Request{
 	Kind:     decide.Choice,
 	Question: "Which team should answer this ticket?",

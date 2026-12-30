@@ -18,6 +18,6 @@ func Example() {
 	fmt.Println(m.ID, r.Status().Source)
 	fmt.Printf("$%.2f in, $%.2f out per million tokens\n", m.InUSDPerM, m.OutUSDPerM)
 	// Output:
-	// meta/muse-spark-1.3-contributor built-in
-	// $0.10 in, $0.20 out per million tokens
+	// meta/muse-ember-1.1 built-in
+	// $0.07 in, $0.35 out per million tokens
 }
